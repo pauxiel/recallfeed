@@ -1,0 +1,77 @@
+# ReflectionFeed
+
+The private RecallFeed demo: a feed of sermon notes, book highlights and personal reflections that only its
+owner can open. It is deployed behind a login, so it is not publicly viewable. This README and the code are
+what the repository shows of it.
+
+It runs on the same shared packages as DevRecall. Only the frontend (Next.js App Router), the visibility
+(`private`), the default card types and strategy, and the sample content differ. DevRecall is the public
+counterpart, in [`../dev-recall`](../dev-recall/README.md).
+
+## Parts
+
+| Part | What it is |
+|---|---|
+| `src/app/` | The Next.js app: one page listing the owner's cards, with a *Mark reviewed* button on each. Server code reads the feed through the shared feed engine, not over HTTP. |
+| `worker.ts` | The production entry point. It checks who is asking, then sends `/api/*` to the shared API (`@recallfeed/api`) and everything else to Next.js. |
+| `src/dispatch.ts` | The routing and owner check behind `worker.ts`. |
+| `wrangler.jsonc` | The Worker for this deployment: the shared API's variables, plus the Next.js assets. |
+| `worker.local.ts`, `wrangler.local.jsonc` | A local-only entry point for development. Never deployed. |
+| `scripts/seed.ts`, `seed/` | Imports the sample Markdown straight into the database. |
+
+## How access is controlled
+
+- **Cloudflare Access** protects the Worker. A visitor who is not signed in is redirected to the login page
+  before any app code runs.
+- **The Worker checks the token itself.** Cloudflare does not pass `ctx.access` to a Worker that uses Static
+  Assets, and OpenNext always does. So `worker.ts` verifies the Access token (`@recallfeed/api/access`) and
+  accepts only the email in `OWNER_EMAIL`. Anything else gets a refusal and nothing else runs.
+- **Fail closed.** Until `DATABASE_URL`, `OWNER_EMAIL`, `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are all set, every
+  request gets a generic 500.
+- **`FEED_VISIBILITY=private`.** Every route of the shared API also requires the owner.
+- **Same origin.** The page and the API share one address, so no cross-site cookies or CORS are involved.
+
+## What differs from DevRecall
+
+| Setting | ReflectionFeed | DevRecall |
+|---|---|---|
+| `FEED_VISIBILITY` | `private` | `public` |
+| `APP_NAME` | `ReflectionFeed` | `DevRecall` |
+| `DEFAULT_CARD_TYPES` | `original,highlight,reflection_prompt` | `original,summary,code_snippet` |
+| `DEFAULT_RESURFACING_STRATEGY` | `importance` | `recency` |
+| Frontend | Next.js, deployed with OpenNext | React + Vite, on Cloudflare Pages |
+| Database | its own Neon database | its own Neon database |
+
+Nothing in `packages/` knows about either app. See [`wrangler.jsonc`](wrangler.jsonc) for this app's values.
+
+## Local preview
+
+```sh
+# 1. A local database, migrated (see docs/setup.md, "Local preview (ReflectionFeed)").
+# 2. Put DATABASE_URL and OWNER_EMAIL in apps/reflection-feed/.dev.vars (git-ignored), then:
+pnpm --filter reflection-feed preview:local     # http://127.0.0.1:8787
+```
+
+The local entry acts as the owner, for requests to localhost only, because Cloudflare Access does not exist
+on your machine. It refuses any other host, so a mistaken deployment of it would not open the feed.
+
+To load the sample content into a database you own:
+
+```sh
+DATABASE_URL=<your database> pnpm --filter reflection-feed seed
+```
+
+The seed is safe to repeat: it only adds cards that are missing.
+
+## Deploy
+
+The steps are in [`docs/setup.md`](../../docs/setup.md#deploy-reflectionfeed-private-nextjs-cloudflare-access):
+a Neon database, `wrangler secret put` for the four secrets above, and Cloudflare Access on the Worker.
+Secrets are never stored in `wrangler.jsonc` or in the browser bundle.
+
+## Known limits
+
+- `reflection_prompt` cards need AI enrichment, which is not built yet, so imports create `original` and
+  `highlight` cards only.
+- The page shows the first 10 cards and has no paging.
+- Only the owner can use it. There are no other accounts.
