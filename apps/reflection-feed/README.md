@@ -12,7 +12,8 @@ counterpart, in [`../dev-recall`](../dev-recall/README.md).
 
 | Part | What it is |
 |---|---|
-| `src/app/` | The Next.js app: one page listing the owner's cards, with a *Mark reviewed* button on each. Server code reads the feed through the shared feed engine, not over HTTP. |
+| `src/app/` | The Next.js app: one page listing the owner's cards, with a *Mark reviewed* button on each and an *Upload notes* form at the top. Server code reads and imports through the shared feed engine, not over HTTP. |
+| `src/import-notes.ts` | The upload logic: up to 5 Markdown files at a time, one source per file, using the card types in `DEFAULT_CARD_TYPES`. |
 | `worker.ts` | The production entry point. It checks who is asking, then sends `/api/*` to the shared API (`@recallfeed/api`) and everything else to Next.js. |
 | `src/dispatch.ts` | The routing and owner check behind `worker.ts`. |
 | `wrangler.jsonc` | The Worker for this deployment: the shared API's variables, plus the Next.js assets. |
@@ -43,6 +44,13 @@ counterpart, in [`../dev-recall`](../dev-recall/README.md).
 | Database | its own Neon database | its own Neon database |
 
 Nothing in `packages/` knows about either app. See [`wrangler.jsonc`](wrangler.jsonc) for this app's values.
+
+## Adding notes
+
+Use **Upload notes** at the top of the page. Pick up to 5 Markdown files (`.md`, `.markdown` or `.txt`, up to 100 KB
+each). Every `## Title` section becomes a card, and bold or italic text also becomes a highlight card. The file name,
+without its extension, is the source name, so uploading the same file again adds no duplicate cards. The upload runs
+as the signed-in owner, with the same owner check as *Mark reviewed*.
 
 ## Local preview
 

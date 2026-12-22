@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { requestFeed } from "../feed";
 import { markReviewed } from "./actions";
+import { UploadNotesForm } from "./upload-notes-form";
 
 // Every request reads the owner's live feed; nothing is prerendered or cached.
 export const dynamic = "force-dynamic";
@@ -19,8 +20,9 @@ export default async function FeedPage(): Promise<ReactNode> {
     <main>
       <h1>ReflectionFeed</h1>
       <p>Signed in as {ownerEmail ?? "unknown"}.</p>
+      <UploadNotesForm />
       {page.items.length === 0 ? (
-        <p>No cards yet. Import some notes to start.</p>
+        <p>No cards yet. Upload some notes to start.</p>
       ) : (
         <ul style={{ listStyle: "none", padding: 0 }}>
           {page.items.map((item) => (
