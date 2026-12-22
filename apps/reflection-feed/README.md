@@ -12,7 +12,9 @@ counterpart, in [`../dev-recall`](../dev-recall/README.md).
 
 | Part | What it is |
 |---|---|
-| `src/app/` | The Next.js app: one page listing the owner's cards, with a *Mark reviewed* button on each. Server code reads the feed through the shared feed engine, not over HTTP. |
+| `src/app/` | The Next.js app: one page with a fresh random mix of the owner's cards on every visit, each labelled with its file and heading, a *Mark reviewed* button on each, and an *Upload notes* form at the top. Styled with Tailwind CSS and the Outfit typeface. Server code reads and imports through the shared feed engine, not over HTTP. |
+| `src/feed-mix.ts` | Picks the mix (up to 4 pages of 50 cards, shuffled, 12 shown) and labels each card with its source and note heading. |
+| `src/import-notes.ts` | The upload logic: up to 5 Markdown files at a time, one source per file, using the card types in `DEFAULT_CARD_TYPES`. |
 | `worker.ts` | The production entry point. It checks who is asking, then sends `/api/*` to the shared API (`@recallfeed/api`) and everything else to Next.js. |
 | `src/dispatch.ts` | The routing and owner check behind `worker.ts`. |
 | `wrangler.jsonc` | The Worker for this deployment: the shared API's variables, plus the Next.js assets. |
@@ -44,6 +46,13 @@ counterpart, in [`../dev-recall`](../dev-recall/README.md).
 
 Nothing in `packages/` knows about either app. See [`wrangler.jsonc`](wrangler.jsonc) for this app's values.
 
+## Adding notes
+
+Use **Upload notes** at the top of the page. Pick up to 5 Markdown files (`.md`, `.markdown` or `.txt`, up to 100 KB
+each). Every `## Title` section becomes a card, and bold or italic text also becomes a highlight card. The file name,
+without its extension, is the source name, so uploading the same file again adds no duplicate cards. The upload runs
+as the signed-in owner, with the same owner check as *Mark reviewed*.
+
 ## Local preview
 
 ```sh
@@ -73,5 +82,5 @@ Secrets are never stored in `wrangler.jsonc` or in the browser bundle.
 
 - `reflection_prompt` cards need AI enrichment, which is not built yet, so imports create `original` and
   `highlight` cards only.
-- The page shows the first 10 cards and has no paging.
+- Each visit shows 12 random cards, drawn from the first 200 visible cards. There is no paging.
 - Only the owner can use it. There are no other accounts.
