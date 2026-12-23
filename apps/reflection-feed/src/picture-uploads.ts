@@ -22,9 +22,13 @@ export const AI_PICTURE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 /** Where a picture goes: a category (null means it may go on any card) and an optional heading. */
 export type PictureTarget = { category: string | null; heading: string | null };
 
-/** The part of Workers AI the picture maker uses. The `AI` binding satisfies it. */
+/**
+ * The part of Workers AI the picture maker uses. The `AI` binding satisfies it. The model's input schema
+ * allows only `prompt` and `steps` (`additionalProperties: false`), so nothing else may be sent: an
+ * extra field such as `seed` makes every request fail. Each run gives a new picture anyway.
+ */
 export type PictureModel = {
-  run(model: typeof AI_PICTURE_MODEL, input: { prompt: string; steps?: number; seed?: number }): Promise<{ image?: string }>;
+  run(model: typeof AI_PICTURE_MODEL, input: { prompt: string; steps: number }): Promise<{ image?: string }>;
 };
 
 /**
@@ -181,7 +185,7 @@ function decodeBase64(text: string): Uint8Array {
  * @param category - The category's stored name.
  * @param label - The category's display name, for the message.
  * @param newId - Makes a random id.
- * @param seed - Makes a random seed, so each run gives new pictures.
+ * @param start - Which of the category's scenes to start from, so repeated runs vary.
  * @returns The message for the form.
  */
 export async function makeAiPictures(
@@ -190,13 +194,13 @@ export async function makeAiPictures(
   category: string,
   label: string,
   newId: () => string = () => crypto.randomUUID(),
-  seed: () => number = () => Math.floor(Math.random() * 1_000_000),
+  start: () => number = () => Math.floor(Math.random() * 1_000_000),
 ): Promise<{ ok: boolean; message: string; saved: number }> {
   let saved = 0;
-  const start = seed();
+  const first = start();
   for (let i = 0; i < AI_PICTURES_PER_RUN; i++) {
     try {
-      const result = await model.run(AI_PICTURE_MODEL, { prompt: aiPicturePrompt(category, start + i), steps: 4, seed: seed() });
+      const result = await model.run(AI_PICTURE_MODEL, { prompt: aiPicturePrompt(category, first + i), steps: 4 });
       const bytes = typeof result.image === "string" ? decodeBase64(result.image) : null;
       const type = bytes === null ? null : detectPictureType(bytes);
       const key = type === null ? null : pictureKey({ category, heading: null }, `ai-${newId()}`, type);
@@ -206,8 +210,11 @@ export async function makeAiPictures(
       await bucket.put(key, bytes, { httpMetadata: { contentType: `image/${type === "jpg" ? "jpeg" : type}` } });
       saved += 1;
     } catch (error) {
+      // The model's message says why it refused (for example an invalid input). Prompts are fixed scenes,
+      // never note text, so the message holds nothing personal.
       console.error({
         error: error instanceof Error ? error.name : "unknown",
+        message: error instanceof Error ? error.message.slice(0, 300) : "",
         source: "reflection-feed",
         operation: "makeAiPictures",
       });

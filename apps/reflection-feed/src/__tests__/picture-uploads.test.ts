@@ -134,6 +134,8 @@ describe("makeAiPictures", () => {
     const model: PictureModel = {
       async run(name, input) {
         expect(name).toBe(AI_PICTURE_MODEL);
+        // The model's schema allows exactly these fields; anything more makes every request fail.
+        expect(Object.keys(input).sort()).toEqual(["prompt", "steps"]);
         expect(input.steps).toBe(4);
         prompts.push(input.prompt);
         return { image: jpegBase64 };

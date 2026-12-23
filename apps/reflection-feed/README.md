@@ -108,6 +108,14 @@ The steps are in [`docs/setup.md`](../../docs/setup.md#deploy-reflectionfeed-pri
 a Neon database, `wrangler secret put` for the four secrets above, and Cloudflare Access on the Worker.
 Secrets are never stored in `wrangler.jsonc` or in the browser bundle.
 
+## Why `deploy` calls Wrangler directly
+
+`pnpm run deploy` builds with OpenNext, then runs `wrangler deploy` itself. OpenNext's own `deploy` command first starts
+a platform proxy for every binding, and the Workers AI binding is remote-only, so the proxy tries to reach the
+deployed Worker. That Worker sits behind Cloudflare Access, so the proxy is refused and the deploy fails before it
+uploads anything. This app uses no OpenNext incremental cache and no skew protection, so OpenNext's deploy would
+only have run `wrangler deploy` anyway. `OPEN_NEXT_DEPLOY=true` stops Wrangler from handing the deploy back to OpenNext.
+
 ## Known limits
 
 - `reflection_prompt` cards need AI enrichment, which is not built yet, so imports create `original` and
