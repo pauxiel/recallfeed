@@ -154,6 +154,24 @@ AI enrichment always runs asynchronously via an Inngest step. It is never invoke
 
 ---
 
+## Picture Storage: Cloudflare R2 (ReflectionFeed only)
+
+ReflectionFeed can show pictures on cards. They live in a private R2 bucket, `reflection-feed-images`, bound to the
+ReflectionFeed Worker as `IMAGES`. This is app-level storage: no shared package and no database table knows about it,
+so DevRecall and the starter are unaffected.
+
+- **Private.** The bucket has no public access. Pictures are served by the Worker at `/media/<key>`, after the same
+  Access token and owner check as every other path, with `Cache-Control: private`.
+- **No database schema.** A picture's category and heading are encoded in its key
+  (`pictures/<category>/<heading>/<id>.<ext>`). Per-category settings sit in `settings/pictures.json` in the bucket.
+- **Free tier.** 10 GB-month of Standard storage, 1 million Class A and 10 million Class B operations a month. Pictures
+  are shrunk to about 1600 pixels before upload.
+
+Workers AI makes optional category pictures (`@cf/black-forest-labs/flux-1-schnell`), only when the owner asks. Prompts
+are calm scenes chosen by category type, never the note's own text. The free allocation is 10,000 Neurons a day.
+
+---
+
 ## Frontend Frameworks
 
 - **ReflectionFeed:** Next.js App Router + Tailwind CSS. Deployed via `@opennextjs/cloudflare` adapter as a single Worker (same-origin deployment).

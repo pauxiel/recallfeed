@@ -14,6 +14,8 @@ counterpart, in [`../dev-recall`](../dev-recall/README.md).
 |---|---|
 | `src/app/` | The Next.js app: one page with category tags, an *Add notes* box, and the feed in a fresh random order on every visit, 16 cards at a time with more loading while scrolling. Each card shows its category icon, category and heading, and a *Mark reviewed* button that updates the count in place. Styled with Tailwind CSS and the Outfit typeface. Server code reads and imports through the shared feed engine, not over HTTP. |
 | `src/feed-mix.ts` | Builds each batch: up to 10 pages of 50 visible cards, filtered to one category when asked, shuffled with the visit's seed so later batches continue the same order, and labelled with category and note heading. |
+| `src/pictures.ts`, `src/picture-store.ts`, `src/picture-uploads.ts` | Card pictures: key naming, which card shows which picture, reading and serving them from R2, saving uploads, and making AI pictures. |
+| `scripts/import-pictures.ts` | Uploads pictures from your computer in bulk (shrinks them with macOS `sips` first). |
 | `src/category-icons.ts` | Picks a built-in icon from words in a category's name (book, cross, leaf, coin, heart, sun, bulb, or a notebook). |
 | `src/arrange-notes.ts` | Arranges rough notes into card-sized sections before import: chapter lines become headings, long sections are split into parts, bullets and numbering are tidied. |
 | `src/import-notes.ts` | The upload logic: up to 5 Markdown files at a time, one source per file, using the card types in `DEFAULT_CARD_TYPES`. |
@@ -65,6 +67,21 @@ The category is the label on each card and a tag at the top of the feed; tapping
 category. A file's own name is used without its extension. Arranging is stable, so uploading the
 same file again adds no duplicate cards. The upload runs as the signed-in owner, with the same owner check as
 *Mark reviewed*.
+
+## Pictures
+
+Pictures sit in a private R2 bucket, `reflection-feed-images` (create it once with
+`npx wrangler r2 bucket create reflection-feed-images`). They are only reachable through the signed-in site.
+
+- **Adding them:** open **Add notes or pictures → Pictures**. Pick up to 5 pictures and where they go: a category, one
+  heading in it, or **Any card**. The browser shrinks them first. From a Mac, `pnpm pictures:import` does the same in
+  bulk (see the comment at the top of `scripts/import-pictures.ts`).
+- **Which card shows which picture:** a picture made for a heading always shows on that heading's cards. About two
+  in three of the other cards show one of their category's pictures, or an "any card" picture, unless the category
+  is set to use only its own (`pnpm pictures:import --only-own "<category>"`). A card keeps its picture between
+  visits.
+- **AI pictures:** **Make AI pictures** asks Workers AI for 3 calm, painted scenes that suit the category, with no
+  people or words. They become the category's own pictures.
 
 ## Local preview
 

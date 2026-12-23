@@ -1,8 +1,9 @@
 import { getNotesBySourceId, getSourceById } from "@recallfeed/database";
 import type { ReactNode } from "react";
-import { buildFeedBatch, newSeed } from "../feed-mix";
+import { attachPictures, buildFeedBatch, newSeed } from "../feed-mix";
 import type { Category } from "../feed-mix";
 import { requestFeed } from "../feed";
+import { loadPictures } from "../picture-store";
 import { CategoryIcon } from "./category-icon";
 import { InfiniteFeed } from "./infinite-feed";
 import { UploadNotesForm } from "./upload-notes-form";
@@ -77,7 +78,8 @@ function CategoryTags({ categories, active }: { categories: Category[]; active: 
 export default async function FeedPage({ searchParams }: PageProps): Promise<ReactNode> {
   const params = await searchParams;
   const requested = typeof params.category === "string" && params.category !== "" ? params.category : null;
-  const { ownerEmail, engine, db } = await requestFeed();
+  const { env, ownerEmail, engine, db } = await requestFeed();
+  const picturesPromise = loadPictures(env.IMAGES);
   const seed = newSeed();
   const sources = {
     listFeedItems: (options: { isPublicRequest: boolean; limit: number; cursor?: string }) => engine.listFeedItems(options),
@@ -90,6 +92,8 @@ export default async function FeedPage({ searchParams }: PageProps): Promise<Rea
   if (category !== requested) {
     batch = await buildFeedBatch(sources, { category: null, seed, offset: 0 });
   }
+  const stored = await picturesPromise;
+  const cards = attachPictures(batch.cards, stored.pictures, stored.settings);
   const shuffleHref = categoryHref(category);
 
   return (
@@ -145,7 +149,7 @@ export default async function FeedPage({ searchParams }: PageProps): Promise<Rea
           ) : (
             <InfiniteFeed
               key={`${category ?? ""}:${seed}`}
-              initialCards={batch.cards}
+              initialCards={cards}
               total={batch.total}
               seed={seed}
               category={category}

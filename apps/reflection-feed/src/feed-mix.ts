@@ -1,4 +1,6 @@
 import type { CardType, FeedItem, Note, Source } from "@recallfeed/core";
+import { pictureForCard } from "./pictures";
+import type { Picture, PictureSettings } from "./pictures";
 
 /** How many cards appear at once: the first screen, and each batch loaded while scrolling. */
 export const BATCH_SIZE = 16;
@@ -19,6 +21,8 @@ export type CardView = {
   sourceName: string;
   /** The heading the note sat under, if any. */
   noteTitle: string | null;
+  /** The picture to show above the text, as a path on this site, or null. */
+  pictureUrl: string | null;
 };
 
 /** One category tag: the stored source name, its display name and how many cards it has. */
@@ -174,8 +178,28 @@ export async function buildFeedBatch(
       reviewCount: card.reviewCount,
       sourceName: displaySourceName(names.get(card.sourceId) ?? ""),
       noteTitle: titles.get(card.noteId) ?? null,
+      pictureUrl: null,
     })),
     total: filtered.length,
     categories,
   };
+}
+
+/**
+ * Gives each card its picture, if it has one (see {@link pictureForCard}).
+ *
+ * @param cards - The batch's cards.
+ * @param pictures - Every stored picture.
+ * @param settings - Per-category picture settings.
+ * @returns The cards with `pictureUrl` set.
+ */
+export function attachPictures(
+  cards: readonly CardView[],
+  pictures: readonly Picture[],
+  settings: PictureSettings,
+): CardView[] {
+  return cards.map((card) => {
+    const key = pictureForCard({ id: card.id, category: card.sourceName, heading: card.noteTitle }, pictures, settings);
+    return { ...card, pictureUrl: key === null ? null : `/media/${key}` };
+  });
 }

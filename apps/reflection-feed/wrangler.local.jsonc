@@ -13,6 +13,9 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
+  // A local, simulated picture bucket (stored under .wrangler/), never the real one. Workers AI is left
+  // out locally, so "Make AI pictures" says it is not set up.
+  "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "reflection-feed-images" }],
   "vars": {
     "FEED_VISIBILITY": "private",
     "APP_NAME": "ReflectionFeed",

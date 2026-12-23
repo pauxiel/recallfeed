@@ -5,7 +5,8 @@ import { ReviewControl } from "./review-control";
 
 /**
  * One card, laid out like a post: a round category icon and the category name, the heading the note
- * sat under in small grey text, the note itself, and the review count with *Mark reviewed*.
+ * sat under in small grey text, a picture when the card has one, the note itself, and the review count
+ * with *Mark reviewed*.
  * Highlight cards show as a quote. Used for the first screen and for batches loaded while scrolling.
  */
 export function FeedCard({ card }: { card: CardView }): ReactNode {
@@ -27,6 +28,17 @@ export function FeedCard({ card }: { card: CardView }): ReactNode {
           {isHighlight ? "Highlight" : "Note"}
         </span>
       </header>
+
+      {card.pictureUrl ? (
+        // A plain img keeps the picture private (served by this Worker behind Access) and lazy-loaded.
+        <img
+          src={card.pictureUrl}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className="mt-3 aspect-[16/9] w-full rounded-lg bg-gray-100 object-cover"
+        />
+      ) : null}
 
       {isHighlight ? (
         <blockquote className="mt-3 border-l-4 border-indigo-200 pl-4 text-[15px] leading-relaxed whitespace-pre-wrap text-gray-700 italic">
