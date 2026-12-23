@@ -14,6 +14,7 @@ counterpart, in [`../dev-recall`](../dev-recall/README.md).
 |---|---|
 | `src/app/` | The Next.js app: one page with a fresh random mix of the owner's cards on every visit, each labelled with its file and heading, a *Mark reviewed* button on each, and an *Upload notes* form at the top. Styled with Tailwind CSS and the Outfit typeface. Server code reads and imports through the shared feed engine, not over HTTP. |
 | `src/feed-mix.ts` | Picks the mix (up to 4 pages of 50 cards, shuffled, 12 shown) and labels each card with its source and note heading. |
+| `src/arrange-notes.ts` | Arranges rough notes into card-sized sections before import: chapter lines become headings, long sections are split into parts, bullets and numbering are tidied. |
 | `src/import-notes.ts` | The upload logic: up to 5 Markdown files at a time, one source per file, using the card types in `DEFAULT_CARD_TYPES`. |
 | `worker.ts` | The production entry point. It checks who is asking, then sends `/api/*` to the shared API (`@recallfeed/api`) and everything else to Next.js. |
 | `src/dispatch.ts` | The routing and owner check behind `worker.ts`. |
@@ -48,10 +49,19 @@ Nothing in `packages/` knows about either app. See [`wrangler.jsonc`](wrangler.j
 
 ## Adding notes
 
-Use **Upload notes** at the top of the page. Pick up to 5 Markdown files (`.md`, `.markdown` or `.txt`, up to 100 KB
-each). Every `## Title` section becomes a card, and bold or italic text also becomes a highlight card. The file name,
-without its extension, is the source name, so uploading the same file again adds no duplicate cards. The upload runs
-as the signed-in owner, with the same owner check as *Mark reviewed*.
+Use **Upload notes** at the top of the page. Pick up to 5 note files (`.md`, `.markdown` or `.txt`, up to 100 KB
+each). Rough notes are fine. Before importing, the app arranges each file into cards:
+
+- Existing `#` and `##` headings start a card, and so do plain lines that are only a chapter marker, such as
+  `Chapter 5- Brainwashing:`, `Lesson 3 Faith` or `Day 2: Rest`, or a section word such as `Preface:`.
+- A section longer than about one phone screen (1,200 characters) is split into "(part 1 of 3)" cards, at blank
+  lines or sentence ends.
+- Bullets become "•", numbered points become "(1)", and `*italic*` marks are removed. Bold text, which also makes
+  a highlight card, and code blocks are kept.
+
+The file name, without its extension, is the source label on each card. Arranging is stable, so uploading the
+same file again adds no duplicate cards. The upload runs as the signed-in owner, with the same owner check as
+*Mark reviewed*.
 
 ## Local preview
 

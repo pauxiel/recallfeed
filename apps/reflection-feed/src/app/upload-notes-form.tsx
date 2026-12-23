@@ -21,8 +21,8 @@ export function UploadNotesForm(): ReactNode {
       </summary>
       <form action={formAction} className="space-y-3 border-t border-gray-200 px-4 py-4">
         <label className="block text-sm text-gray-600">
-          Choose up to 5 Markdown files. Each <code className="rounded bg-white px-1">## Title</code> section
-          becomes one card.
+          Choose up to 5 note files (.md or .txt). Rough notes are fine: headings and lines like
+          &ldquo;Chapter 5: Title&rdquo; start a new card, and long sections are split into parts.
           <input
             type="file"
             name="files"

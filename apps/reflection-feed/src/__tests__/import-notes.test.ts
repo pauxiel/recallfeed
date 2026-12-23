@@ -6,14 +6,14 @@ import type { NoteImporter } from "../import-notes";
 
 type Call = { content: string; name?: string; cardTypes?: readonly CardType[] };
 
-/** A stand-in importer that records calls and returns, or throws, what each file's content asks for. */
+/** A stand-in importer that records calls and returns, or throws, what each file's source name asks for. */
 function fakeImporter(outcomes: Record<string, number | Error> = {}): NoteImporter & { calls: Call[] } {
   const calls: Call[] = [];
   return {
     calls,
     async importMarkdown(content, metadata) {
       calls.push({ content, name: metadata.name, cardTypes: metadata.cardTypes });
-      const outcome = outcomes[content] ?? 1;
+      const outcome = outcomes[metadata.name ?? ""] ?? 1;
       if (outcome instanceof Error) {
         throw outcome;
       }
@@ -76,14 +76,20 @@ describe("importNoteFiles", () => {
   });
 
   it("imports each file as its own source with the configured card types", async () => {
-    const importer = fakeImporter({ "## A\nOne": 2, "## B\nTwo": 1 });
+    const importer = fakeImporter({ first: 2, second: 1 });
     const result = await importNoteFiles(importer, [md("first.md", "## A\nOne"), md("second.txt", "## B\nTwo")], CARD_TYPES);
 
     expect(importer.calls).toEqual([
-      { content: "## A\nOne", name: "first", cardTypes: CARD_TYPES },
-      { content: "## B\nTwo", name: "second", cardTypes: CARD_TYPES },
+      { content: "## A\n\nOne\n", name: "first", cardTypes: CARD_TYPES },
+      { content: "## B\n\nTwo\n", name: "second", cardTypes: CARD_TYPES },
     ]);
     expect(result).toEqual({ ok: true, message: "Added 3 new cards from 2 files.", feedItemsCreated: 3 });
+  });
+
+  it("arranges rough notes into card-sized sections before importing", async () => {
+    const importer = fakeImporter();
+    await importNoteFiles(importer, [md("rough.txt", "Chapter 2- Habits:\n- one\n- two")], CARD_TYPES);
+    expect(importer.calls[0]?.content).toBe("## Chapter 2: Habits\n\n• one\n• two\n");
   });
 
   it("uses the singular for one card from one file", async () => {
@@ -92,7 +98,7 @@ describe("importNoteFiles", () => {
   });
 
   it("says so when the notes were already in the feed", async () => {
-    const importer = fakeImporter({ "## Again\nSame": 0 });
+    const importer = fakeImporter({ again: 0 });
     const result = await importNoteFiles(importer, [md("again.md", "## Again\nSame")], CARD_TYPES);
 
     expect(result).toEqual({ ok: true, message: "No new cards: these notes are already in your feed.", feedItemsCreated: 0 });
@@ -100,7 +106,7 @@ describe("importNoteFiles", () => {
 
   it("keeps importing after a file fails validation, and names that file", async () => {
     const tooBig = new ValidationError("Content is too large: 200000 bytes (maximum 102400)", "VALIDATION_SIZE");
-    const importer = fakeImporter({ big: tooBig, "## Fine\nOk": 1 });
+    const importer = fakeImporter({ big: tooBig, fine: 1 });
     const result = await importNoteFiles(importer, [md("big.md", "big"), md("fine.md", "## Fine\nOk")], CARD_TYPES);
 
     expect(importer.calls).toHaveLength(2);
@@ -113,7 +119,7 @@ describe("importNoteFiles", () => {
 
   it("reports an unexpected error generically and logs it without the notes", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const importer = fakeImporter({ "private words": new Error("connection to db.example failed") });
+    const importer = fakeImporter({ secret: new Error("connection to db.example failed") });
     const result = await importNoteFiles(importer, [md("secret.md", "private words")], CARD_TYPES);
 
     expect(result).toEqual({ ok: false, message: "Not imported: secret.md (it could not be imported).", feedItemsCreated: 0 });

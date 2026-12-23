@@ -1,5 +1,6 @@
 import { RecallFeedError } from "@recallfeed/core";
 import type { CardType } from "@recallfeed/core";
+import { arrangeNotes } from "./arrange-notes";
 
 /**
  * The most files one upload accepts. Each file may be up to 100 KB, and Next.js refuses a Server Action
@@ -35,7 +36,8 @@ function plural(count: number, word: string): string {
 }
 
 /**
- * Imports uploaded Markdown files into the feed, one source per file.
+ * Imports uploaded Markdown files into the feed, one source per file. Each file is first arranged
+ * into card-sized sections by {@link arrangeNotes}, so rough notes work too.
  *
  * Files are imported one at a time, so a file that fails (too large, empty, not valid text) does not
  * stop the others. A RecallFeed error's message is shown, because it describes the file. Any other
@@ -68,7 +70,7 @@ export async function importNoteFiles(
   const failures: string[] = [];
   for (const file of files) {
     try {
-      const result = await importer.importMarkdown(await file.text(), {
+      const result = await importer.importMarkdown(arrangeNotes(await file.text()), {
         name: sourceNameFromFile(file.name),
         cardTypes,
       });
