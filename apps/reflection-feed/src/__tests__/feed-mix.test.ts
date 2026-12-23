@@ -1,9 +1,17 @@
 import type { FeedItem, Note, Source } from "@recallfeed/core";
 import { describe, expect, it } from "vitest";
-import { MAX_MIX_PAGES, MIX_SIZE, cryptoRandom, displaySourceName, labelCards, pickMix, shuffled } from "../feed-mix";
-import type { FeedReader } from "../feed-mix";
+import {
+  BATCH_SIZE,
+  MAX_FEED_PAGES,
+  buildFeedBatch,
+  displaySourceName,
+  newSeed,
+  seededRandom,
+  shuffled,
+} from "../feed-mix";
+import type { FeedSources } from "../feed-mix";
 
-function card(id: string, sourceId = "s1", noteId = `n-${id}`): FeedItem {
+function card(id: string, sourceId: string, noteId = `n-${id}`, reviewCount = 0): FeedItem {
   return {
     id,
     noteId,
@@ -12,7 +20,7 @@ function card(id: string, sourceId = "s1", noteId = `n-${id}`): FeedItem {
     content: `content ${id}`,
     isAiGenerated: false,
     isPublished: false,
-    reviewCount: 0,
+    reviewCount,
     lastReviewedAt: null,
     savedAt: null,
     snoozedUntil: null,
@@ -21,59 +29,79 @@ function card(id: string, sourceId = "s1", noteId = `n-${id}`): FeedItem {
   } as FeedItem;
 }
 
-/** A reader over `total` cards in pages of 50, recording each request. */
-function reader(total: number): FeedReader & { requests: { cursor?: string; limit: number }[] } {
-  const all = Array.from({ length: total }, (_, i) => card(String(i)));
-  const requests: { cursor?: string; limit: number }[] = [];
-  return {
-    requests,
+type Fake = FeedSources & { requests: (string | undefined)[]; sourceLookups: string[]; noteLookups: string[] };
+
+/** A feed over the given cards in pages of 50, with sources named in `names` and every note titled. */
+function fakeSources(cards: FeedItem[], names: Record<string, string>): Fake {
+  const fake: Fake = {
+    requests: [],
+    sourceLookups: [],
+    noteLookups: [],
     async listFeedItems(options) {
-      requests.push({ limit: options.limit, ...(options.cursor === undefined ? {} : { cursor: options.cursor }) });
+      fake.requests.push(options.cursor);
       expect(options.isPublicRequest).toBe(false);
       const start = options.cursor === undefined ? 0 : Number(options.cursor);
-      const items = all.slice(start, start + options.limit);
       const next = start + options.limit;
-      return { items, nextCursor: next < total ? String(next) : null };
+      return { items: cards.slice(start, next), nextCursor: next < cards.length ? String(next) : null };
+    },
+    async getSource(id) {
+      fake.sourceLookups.push(id);
+      return names[id] === undefined ? null : ({ id, name: names[id] } as Source);
+    },
+    async getNotes(sourceId) {
+      fake.noteLookups.push(sourceId);
+      return cards
+        .filter((c) => c.sourceId === sourceId)
+        .map((c) => ({ id: c.noteId, sourceId, title: `Title of ${c.id}` }) as Note);
     },
   };
+  return fake;
 }
 
-/** A fixed sequence of "random" numbers, repeating. */
-function sequence(...values: number[]): () => number {
-  let i = 0;
-  return () => values[i++ % values.length] ?? 0;
-}
+const NAMES = { s1: "easypeasy-notes", s2: "bible-study", s3: "Finance" };
+const MIXED = [
+  ...Array.from({ length: 30 }, (_, i) => card(`a${i}`, "s1")),
+  ...Array.from({ length: 10 }, (_, i) => card(`b${i}`, "s2")),
+  ...Array.from({ length: 5 }, (_, i) => card(`c${i}`, "s3")),
+];
 
-describe("shuffled", () => {
+describe("seededRandom and shuffled", () => {
+  it("gives the same order for the same seed and a different one for another seed", () => {
+    const items = Array.from({ length: 40 }, (_, i) => i);
+    expect(shuffled(items, seededRandom(7))).toEqual(shuffled(items, seededRandom(7)));
+    expect(shuffled(items, seededRandom(7))).not.toEqual(shuffled(items, seededRandom(8)));
+  });
+
   it("returns every item once and leaves the input alone", () => {
     const input = ["a", "b", "c", "d", "e"];
-    const result = shuffled(input, sequence(0.9, 0.1, 0.5, 0.3));
+    const result = shuffled(input, seededRandom(42));
     expect([...result].sort()).toEqual(input);
     expect(input).toEqual(["a", "b", "c", "d", "e"]);
   });
 
-  it("actually reorders when the random source says so", () => {
-    expect(shuffled([1, 2, 3], sequence(0))).toEqual([2, 3, 1]);
-    expect(shuffled([1, 2, 3], sequence(0.999))).toEqual([1, 2, 3]);
+  it("stays in [0, 1)", () => {
+    const random = seededRandom(123);
+    for (let i = 0; i < 500; i++) {
+      const value = random();
+      expect(value).toBeGreaterThanOrEqual(0);
+      expect(value).toBeLessThan(1);
+    }
   });
 
   it("can produce every order of three items", () => {
     const seen = new Set<string>();
-    for (let a = 0; a < 3; a++) {
-      for (let b = 0; b < 2; b++) {
-        seen.add(shuffled([1, 2, 3], sequence((a + 0.5) / 3, (b + 0.5) / 2)).join(""));
-      }
+    for (let seed = 0; seed < 200; seed++) {
+      seen.add(shuffled([1, 2, 3], seededRandom(seed)).join(""));
     }
     expect(seen.size).toBe(6);
   });
-});
 
-describe("cryptoRandom", () => {
-  it("stays in [0, 1)", () => {
-    for (let i = 0; i < 200; i++) {
-      const value = cryptoRandom();
-      expect(value).toBeGreaterThanOrEqual(0);
-      expect(value).toBeLessThan(1);
+  it("makes 32-bit seeds", () => {
+    for (let i = 0; i < 50; i++) {
+      const seed = newSeed();
+      expect(Number.isInteger(seed)).toBe(true);
+      expect(seed).toBeGreaterThanOrEqual(0);
+      expect(seed).toBeLessThan(2 ** 32);
     }
   });
 });
@@ -91,76 +119,84 @@ describe("displaySourceName", () => {
   });
 });
 
-describe("pickMix", () => {
-  it("keeps at most MIX_SIZE cards, shuffled from every page", async () => {
-    const r = reader(120);
-    const random = sequence(0.73, 0.11, 0.42, 0.95, 0.27);
-    const mix = await pickMix(r, random);
-    expect(mix).toHaveLength(MIX_SIZE);
-    expect(r.requests.map((q) => q.cursor)).toEqual([undefined, "50", "100"]);
-    expect(r.requests.every((q) => q.limit === 50)).toBe(true);
+describe("buildFeedBatch", () => {
+  it("shows the first batch of all cards with their category and heading", async () => {
+    const sources = fakeSources(MIXED, NAMES);
+    const batch = await buildFeedBatch(sources, { category: null, seed: 1, offset: 0 });
 
-    const all = Array.from({ length: 120 }, (_, i) => String(i));
-    const expected = shuffled(all, sequence(0.73, 0.11, 0.42, 0.95, 0.27)).slice(0, MIX_SIZE);
-    expect(mix.map((c) => c.id)).toEqual(expected);
-    expect(expected.some((id) => Number(id) >= 100)).toBe(true);
+    expect(batch.total).toBe(45);
+    expect(batch.cards).toHaveLength(16);
+    const first = batch.cards[0];
+    expect(first?.noteTitle).toBe(`Title of ${first?.id}`);
+    expect(["Easypeasy notes", "Bible study", "Finance"]).toContain(first?.sourceName);
+    expect(Object.keys(first ?? {}).sort()).toEqual(["cardType", "content", "id", "noteTitle", "reviewCount", "sourceName"]);
   });
 
-  it("returns all cards when there are fewer than MIX_SIZE", async () => {
-    const mix = await pickMix(reader(5), sequence(0.5));
-    expect(mix.map((c) => c.id).sort()).toEqual(["0", "1", "2", "3", "4"]);
-  });
-
-  it("stops after MAX_MIX_PAGES pages", async () => {
-    const r = reader(1000);
-    await pickMix(r, sequence(0.5));
-    expect(r.requests).toHaveLength(MAX_MIX_PAGES);
-  });
-
-  it("returns nothing for an empty feed, after one request", async () => {
-    const r = reader(0);
-    expect(await pickMix(r)).toEqual([]);
-    expect(r.requests).toHaveLength(1);
-  });
-});
-
-describe("labelCards", () => {
-  const sources: Record<string, Source> = {
-    s1: { id: "s1", name: "easypeasy-notes" } as Source,
-    s2: { id: "s2", name: "bible-study" } as Source,
-  };
-  const notes: Record<string, Note[]> = {
-    s1: [{ id: "n1", sourceId: "s1", title: "Chapter 5: Brainwashing" } as Note],
-    s2: [{ id: "n2", sourceId: "s2", title: null } as Note],
-  };
-
-  it("adds each card's file name and heading, looking each source up once", async () => {
-    const calls: string[] = [];
-    const lookups = {
-      getSource: async (id: string) => {
-        calls.push(`source ${id}`);
-        return sources[id] ?? null;
-      },
-      getNotes: async (id: string) => {
-        calls.push(`notes ${id}`);
-        return notes[id] ?? [];
-      },
-    };
-    const labelled = await labelCards([card("a", "s1", "n1"), card("b", "s2", "n2"), card("c", "s1", "n1")], lookups);
-
-    expect(labelled.map((c) => [c.id, c.sourceName, c.noteTitle])).toEqual([
-      ["a", "Easypeasy notes", "Chapter 5: Brainwashing"],
-      ["b", "Bible study", null],
-      ["c", "Easypeasy notes", "Chapter 5: Brainwashing"],
+  it("lists every category with its card count, sorted by name", async () => {
+    const batch = await buildFeedBatch(fakeSources(MIXED, NAMES), { category: null, seed: 1, offset: 0 });
+    expect(batch.categories).toEqual([
+      { name: "bible-study", label: "Bible study", count: 10 },
+      { name: "easypeasy-notes", label: "Easypeasy notes", count: 30 },
+      { name: "Finance", label: "Finance", count: 5 },
     ]);
-    expect(calls.sort()).toEqual(["notes s1", "notes s2", "source s1", "source s2"]);
   });
 
-  it("still shows a card whose source or note is gone", async () => {
-    const labelled = await labelCards([card("x", "gone", "missing")], {
-      getSource: async () => null,
-      getNotes: async () => [],
-    });
-    expect(labelled[0]).toMatchObject({ id: "x", sourceName: "Notes", noteTitle: null });
+  it("shows only the chosen category", async () => {
+    const batch = await buildFeedBatch(fakeSources(MIXED, NAMES), { category: "bible-study", seed: 3, offset: 0 });
+    expect(batch.total).toBe(10);
+    expect(batch.cards).toHaveLength(10);
+    expect(new Set(batch.cards.map((c) => c.sourceName))).toEqual(new Set(["Bible study"]));
+    expect(batch.categories).toHaveLength(3);
+  });
+
+  it("continues the same order across batches, with no repeats and nothing missed", async () => {
+    const sources = fakeSources(MIXED, NAMES);
+    const seen: string[] = [];
+    for (let offset = 0; offset < 45; offset += BATCH_SIZE) {
+      const batch = await buildFeedBatch(sources, { category: null, seed: 99, offset });
+      seen.push(...batch.cards.map((c) => c.id));
+    }
+    expect(seen).toHaveLength(45);
+    expect(new Set(seen).size).toBe(45);
+    const after = await buildFeedBatch(sources, { category: null, seed: 99, offset: 48 });
+    expect(after.cards).toEqual([]);
+  });
+
+  it("mixes categories rather than grouping them", async () => {
+    const batch = await buildFeedBatch(fakeSources(MIXED, NAMES), { category: null, seed: 5, offset: 0 });
+    const ids = batch.cards.map((c) => c.id);
+    expect(ids).not.toEqual(MIXED.slice(0, BATCH_SIZE).map((c) => c.id));
+  });
+
+  it("reads all pages up to the limit and no further", async () => {
+    const many = Array.from({ length: 2000 }, (_, i) => card(`m${i}`, "s1"));
+    const sources = fakeSources(many, NAMES);
+    const batch = await buildFeedBatch(sources, { category: null, seed: 1, offset: 0 });
+    expect(sources.requests).toHaveLength(MAX_FEED_PAGES);
+    expect(sources.requests[1]).toBe("50");
+    expect(batch.total).toBe(MAX_FEED_PAGES * 50);
+  });
+
+  it("looks up each source once, and notes only for the sources in the batch", async () => {
+    const sources = fakeSources(MIXED, NAMES);
+    await buildFeedBatch(sources, { category: "Finance", seed: 2, offset: 0 });
+    expect(sources.sourceLookups.sort()).toEqual(["s1", "s2", "s3"]);
+    expect(sources.noteLookups).toEqual(["s3"]);
+  });
+
+  it("keeps a card whose source is gone, under Notes", async () => {
+    const batch = await buildFeedBatch(fakeSources([card("x", "gone")], {}), { category: null, seed: 1, offset: 0 });
+    expect(batch.cards[0]).toMatchObject({ id: "x", sourceName: "Notes" });
+  });
+
+  it("returns an empty batch for an empty feed after one request", async () => {
+    const sources = fakeSources([], NAMES);
+    expect(await buildFeedBatch(sources, { category: null, seed: 1, offset: 0 })).toEqual({ cards: [], total: 0, categories: [] });
+    expect(sources.requests).toHaveLength(1);
+  });
+
+  it("passes on each card's review count", async () => {
+    const batch = await buildFeedBatch(fakeSources([card("r", "s1", "n-r", 4)], NAMES), { category: null, seed: 1, offset: 0 });
+    expect(batch.cards[0]?.reviewCount).toBe(4);
   });
 });
