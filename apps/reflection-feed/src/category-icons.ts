@@ -4,7 +4,7 @@ export type IconName = "book" | "cross" | "leaf" | "coin" | "heart" | "sun" | "b
 // Checked in order, so a category that mentions both "bible" and "money" gets the book.
 const KEYWORDS: readonly (readonly [IconName, readonly string[]])[] = [
   ["book", ["bible", "scripture", "study", "book", "highlight", "reading", "read", "verse", "gospel"]],
-  ["cross", ["sermon", "church", "faith", "prayer", "pray", "spirit", "god", "jesus", "christ", "worship", "ministry", "devotion"]],
+  ["cross", ["sermon", "church", "faith", "prayer", "pray", "spirit", "god", "jesus", "christ", "worship", "ministry", "devotion", "watchman"]],
   ["leaf", ["easypeasy", "easy", "peasy", "quit", "recovery", "habit", "freedom", "growth", "addiction", "sober"]],
   ["coin", ["finance", "money", "budget", "invest", "saving", "savings", "business", "wealth", "income"]],
   ["heart", ["health", "fitness", "love", "relationship", "family", "marriage", "wellness", "body"]],

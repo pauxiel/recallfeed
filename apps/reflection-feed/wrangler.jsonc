@@ -23,6 +23,13 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
+  // Card pictures: a private R2 bucket, read and written only by this Worker. It is never public; pictures
+  // are served at /media/<key> after the same Access check as every other path. Create it once with
+  // `npx wrangler r2 bucket create reflection-feed-images`. Free tier: 10 GB-month of Standard storage.
+  "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "reflection-feed-images" }],
+  // Workers AI, used only when the owner presses "Make AI pictures" (model flux-1-schnell). Free tier:
+  // 10,000 Neurons per day, about 170 pictures by Cloudflare's published per-tile and per-step rates.
+  "ai": { "binding": "AI" },
   // Smart Placement must stay off: Cloudflare users report it drops the Access context.
   "observability": { "enabled": true },
   "vars": {

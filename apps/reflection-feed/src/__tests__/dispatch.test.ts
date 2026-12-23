@@ -123,3 +123,53 @@ describe("isApiPath", () => {
     expect(isApiPath(path)).toBe(expected);
   });
 });
+
+describe("dispatch: pictures", () => {
+  const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const key = `pictures/finance/_/${ID}.jpg`;
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 9]);
+  const images = {
+    async get(k: string) {
+      return k === key ? { body: new Response(jpeg).body, size: jpeg.length, text: async () => "" } : null;
+    },
+    async list() {
+      return { objects: [], truncated: false };
+    },
+    async put() {
+      return null;
+    },
+  };
+  const env = { ...ENV, IMAGES: images } as unknown as ReflectionFeedEnv;
+
+  async function owner(path: string, method = "GET"): Promise<{ response: Response; api: Seen[]; next: Seen[] }> {
+    const api = recorder("api");
+    const next = recorder("next");
+    const request = new Request(`${ORIGIN}${path}`, { method, headers: { "Cf-Access-Jwt-Assertion": await token(OWNER) } });
+    const response = await dispatch(request, env, {} as ExecutionContext, { api, next }, authorize);
+    return { response, api: api.seen, next: next.seen };
+  }
+
+  it("serves a stored picture to the owner, without reaching the API or Next.js", async () => {
+    const { response, api, next } = await owner(`/media/${key}`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("image/jpeg");
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(jpeg);
+    expect(api).toHaveLength(0);
+    expect(next).toHaveLength(0);
+  });
+
+  it("refuses a picture to anyone who is not the owner", async () => {
+    const api = recorder("api");
+    const next = recorder("next");
+    const request = new Request(`${ORIGIN}/media/${key}`, { headers: { "Cf-Access-Jwt-Assertion": await token("someone@else.test") } });
+    const response = await dispatch(request, env, {} as ExecutionContext, { api, next }, authorize);
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(response.headers.get("Content-Type")).not.toBe("image/jpeg");
+  });
+
+  it("only allows reading pictures, and only picture keys", async () => {
+    expect((await owner(`/media/${key}`, "POST")).response.status).toBe(405);
+    expect((await owner(`/media/settings/pictures.json`)).response.status).toBe(404);
+    expect((await owner(`/media/pictures/finance/_/${"1".repeat(36)}.jpg`)).response.status).toBe(404);
+  });
+});

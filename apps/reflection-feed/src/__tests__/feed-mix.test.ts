@@ -2,6 +2,7 @@ import type { FeedItem, Note, Source } from "@recallfeed/core";
 import { describe, expect, it } from "vitest";
 import {
   BATCH_SIZE,
+  attachPictures,
   MAX_FEED_PAGES,
   buildFeedBatch,
   displaySourceName,
@@ -129,7 +130,8 @@ describe("buildFeedBatch", () => {
     const first = batch.cards[0];
     expect(first?.noteTitle).toBe(`Title of ${first?.id}`);
     expect(["Easypeasy notes", "Bible study", "Finance"]).toContain(first?.sourceName);
-    expect(Object.keys(first ?? {}).sort()).toEqual(["cardType", "content", "id", "noteTitle", "reviewCount", "sourceName"]);
+    expect(Object.keys(first ?? {}).sort()).toEqual(["cardType", "content", "id", "noteTitle", "pictureUrl", "reviewCount", "sourceName"]);
+    expect(first?.pictureUrl).toBeNull();
   });
 
   it("lists every category with its card count, sorted by name", async () => {
@@ -198,5 +200,20 @@ describe("buildFeedBatch", () => {
   it("passes on each card's review count", async () => {
     const batch = await buildFeedBatch(fakeSources([card("r", "s1", "n-r", 4)], NAMES), { category: null, seed: 1, offset: 0 });
     expect(batch.cards[0]?.reviewCount).toBe(4);
+  });
+});
+
+describe("attachPictures", () => {
+  it("sets each card's picture path from the picture rules", () => {
+    const heading = "Chapter 5: Brainwashing";
+    const key = "pictures/easypeasynotes/chapter5brainwashing/0f8fad5b-d9cb-469f-a165-70867728950e.jpg";
+    const cards = [
+      { id: "c1", cardType: "original" as const, content: "x", reviewCount: 0, sourceName: "Easypeasy notes", noteTitle: heading, pictureUrl: null },
+      { id: "c2", cardType: "original" as const, content: "y", reviewCount: 0, sourceName: "Finance", noteTitle: null, pictureUrl: null },
+    ];
+    const result = attachPictures(cards, [{ key, category: "easypeasynotes", heading: "chapter5brainwashing", isAi: false }], { onlyOwn: [] });
+    expect(result[0]?.pictureUrl).toBe(`/media/${key}`);
+    expect(result[1]?.pictureUrl).toBeNull();
+    expect(cards[0]?.pictureUrl).toBeNull();
   });
 });

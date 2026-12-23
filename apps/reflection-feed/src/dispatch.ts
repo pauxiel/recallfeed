@@ -1,6 +1,7 @@
 import { authorizeAccessOwner, withAccessIdentity } from "@recallfeed/api/access";
 import type { AccessOwnerResult } from "@recallfeed/api/access";
 import type { ReflectionFeedEnv } from "./env";
+import { servePicture } from "./picture-store";
 
 /** Anything with a Worker-style `fetch`: the shared Hono app, or OpenNext's generated handler. */
 export type FetchHandler = {
@@ -16,6 +17,9 @@ export type Authorize = (request: Request, env: ReflectionFeedEnv) => Promise<Ac
 /** `/api/feed` reaches the shared API as `/feed`. */
 export const API_PREFIX = "/api";
 
+/** Card pictures are served from the R2 bucket at `/media/<key>`. */
+export const MEDIA_PREFIX = "/media/";
+
 /** True for `/api` and paths under it, but not for look-alikes such as `/apiary`. */
 export function isApiPath(pathname: string): boolean {
   return pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`);
@@ -25,9 +29,9 @@ export function isApiPath(pathname: string): boolean {
  * Handles one request for the production Worker.
  *
  * The Access token is verified first and must belong to `OWNER_EMAIL`. Nothing else runs for a refused
- * request. The verified identity is then handed on as `ctx.access`. `/api` paths go to the shared API
- * with the prefix removed and the query string, method, headers and body kept; every other path goes
- * to Next.js unchanged.
+ * request. The verified identity is then handed on as `ctx.access`. `/media/<key>` serves a card picture
+ * from the R2 bucket (GET and HEAD only). `/api` paths go to the shared API with the prefix removed and
+ * the query string, method, headers and body kept; every other path goes to Next.js unchanged.
  *
  * @param request - The incoming request.
  * @param env - The Worker environment.
@@ -50,6 +54,12 @@ export async function dispatch(
   const ownerCtx = withAccessIdentity(ctx, verified.identity);
 
   const url = new URL(request.url);
+  if (url.pathname.startsWith(MEDIA_PREFIX)) {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+    }
+    return servePicture(env.IMAGES, url.pathname.slice(MEDIA_PREFIX.length));
+  }
   if (isApiPath(url.pathname)) {
     url.pathname = url.pathname.slice(API_PREFIX.length) || "/";
     return targets.api.fetch(new Request(url, request), env, ownerCtx);
