@@ -10,7 +10,7 @@
     "build": "next build --webpack",
     "build:worker": "opennextjs-cloudflare build",
     "preview:local": "opennextjs-cloudflare build && wrangler dev --config wrangler.local.jsonc",
-    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "deploy": "opennextjs-cloudflare build && OPEN_NEXT_DEPLOY=true wrangler deploy",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "seed": "tsx scripts/seed.ts",
