@@ -46,12 +46,14 @@ function plural(count: number, word: string): string {
  * @param importer - The feed engine, or a stand-in.
  * @param entries - The form's `files` entries. Text entries and empty file inputs are ignored.
  * @param cardTypes - The card types to create, from `DEFAULT_CARD_TYPES`.
+ * @param category - The category to put every file in, or null to use each file's name.
  * @returns The message for the form.
  */
 export async function importNoteFiles(
   importer: NoteImporter,
   entries: readonly FormDataEntryValue[],
   cardTypes: readonly CardType[],
+  category: string | null = null,
 ): Promise<{ ok: boolean; message: string; feedItemsCreated: number }> {
   const files = entries.filter((entry): entry is File => typeof entry !== "string" && entry.size > 0);
   if (files.length === 0) {
@@ -71,7 +73,7 @@ export async function importNoteFiles(
   for (const file of files) {
     try {
       const result = await importer.importMarkdown(arrangeNotes(await file.text()), {
-        name: sourceNameFromFile(file.name),
+        name: category ?? sourceNameFromFile(file.name),
         cardTypes,
       });
       created += result.feedItemsCreated;
@@ -102,4 +104,81 @@ export async function importNoteFiles(
     parts.push(`Not imported: ${failures.join(", ")}.`);
   }
   return { ok: failures.length === 0, message: parts.join(" "), feedItemsCreated: created };
+}
+
+/** The upload form's category choice for files: each file's own name. */
+export const CATEGORY_FROM_FILE = "__file";
+
+/** The upload form's category choice for a new category, typed in the box beside it. */
+export const CATEGORY_NEW = "__new";
+
+/**
+ * Works out the category the upload form asked for.
+ *
+ * @param choice - The dropdown value: {@link CATEGORY_FROM_FILE}, {@link CATEGORY_NEW} or an existing
+ * category's stored name.
+ * @param newName - What was typed for a new category.
+ * @param allowFromFile - Whether "use each file's name" makes sense (files yes, pasted text no).
+ * @returns The category to use (null means each file's own name), or the message to show instead.
+ */
+export function resolveCategory(
+  choice: FormDataEntryValue | null,
+  newName: FormDataEntryValue | null,
+  allowFromFile: boolean,
+): { ok: true; category: string | null } | { ok: false; message: string } {
+  const value = typeof choice === "string" ? choice.trim() : "";
+  if (value === "" || value === CATEGORY_FROM_FILE) {
+    return allowFromFile
+      ? { ok: true, category: null }
+      : { ok: false, message: "Choose a category for these notes." };
+  }
+  if (value === CATEGORY_NEW) {
+    const typed = typeof newName === "string" ? newName.trim() : "";
+    return typed === ""
+      ? { ok: false, message: "Type a name for the new category." }
+      : { ok: true, category: typed };
+  }
+  return { ok: true, category: value };
+}
+
+/**
+ * Imports notes pasted into the upload box, arranged into card-sized sections like a file.
+ *
+ * @param importer - The feed engine, or a stand-in.
+ * @param text - The pasted notes.
+ * @param category - The category to put them in.
+ * @param cardTypes - The card types to create, from `DEFAULT_CARD_TYPES`.
+ * @returns The message for the form.
+ */
+export async function importPastedNotes(
+  importer: NoteImporter,
+  text: FormDataEntryValue | null,
+  category: string,
+  cardTypes: readonly CardType[],
+): Promise<{ ok: boolean; message: string; feedItemsCreated: number }> {
+  const notes = typeof text === "string" ? text : "";
+  if (notes.trim() === "") {
+    return { ok: false, message: "Paste or type some notes first.", feedItemsCreated: 0 };
+  }
+  try {
+    const result = await importer.importMarkdown(arrangeNotes(notes), { name: category, cardTypes });
+    return {
+      ok: true,
+      message:
+        result.feedItemsCreated > 0
+          ? `Added ${plural(result.feedItemsCreated, "new card")} to ${category}.`
+          : "No new cards: these notes are already in your feed.",
+      feedItemsCreated: result.feedItemsCreated,
+    };
+  } catch (error) {
+    if (error instanceof RecallFeedError) {
+      return { ok: false, message: `Not imported: ${error.message}.`, feedItemsCreated: 0 };
+    }
+    console.error({
+      error: error instanceof Error ? error.name : "unknown",
+      source: "reflection-feed",
+      operation: "pasteNotes",
+    });
+    return { ok: false, message: "Not imported: the notes could not be saved.", feedItemsCreated: 0 };
+  }
 }

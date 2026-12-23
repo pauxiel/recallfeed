@@ -1,39 +1,74 @@
-import type { FeedItem, Note, Source } from "@recallfeed/core";
+import type { CardType, FeedItem, Note, Source } from "@recallfeed/core";
 
-/** How many cards one visit shows. */
-export const MIX_SIZE = 12;
+/** How many cards appear at once: the first screen, and each batch loaded while scrolling. */
+export const BATCH_SIZE = 16;
 
 /**
- * How many pages of 50 cards a visit reads before shuffling. Each page is one database request, and a
- * free-plan Worker may make 50 requests per visit, so this stays well under it.
+ * How many pages of 50 cards a visit reads. Each page is one database request, and a free-plan Worker
+ * may make 50 requests per visit, so this leaves room for the source and note lookups.
  */
-export const MAX_MIX_PAGES = 4;
+export const MAX_FEED_PAGES = 10;
 
-/** A card with what the page shows above it: where it came from, and the heading it sat under. */
-export type MixedCard = FeedItem & { sourceName: string; noteTitle: string | null };
+/** What the page needs to show one card. Plain data, so it can be sent to the browser. */
+export type CardView = {
+  id: string;
+  cardType: CardType;
+  content: string;
+  reviewCount: number;
+  /** The category's display name, for example "Bible study". */
+  sourceName: string;
+  /** The heading the note sat under, if any. */
+  noteTitle: string | null;
+};
 
-/** The part of the feed engine the mix needs. `FeedEngine` satisfies it. */
-export type FeedReader = {
-  listFeedItems(options: { isPublicRequest: boolean; limit: number; cursor?: string; strategy?: string }): Promise<{
+/** One category tag: the stored source name, its display name and how many cards it has. */
+export type Category = { name: string; label: string; count: number };
+
+/** One screen's worth of the feed. */
+export type FeedBatch = {
+  cards: CardView[];
+  /** How many cards the current filter has in total, to know when everything has been shown. */
+  total: number;
+  /** Every category with visible cards, for the tags and the upload dropdown. */
+  categories: Category[];
+};
+
+/** What building a batch needs. Production passes the feed engine and the database queries. */
+export type FeedSources = {
+  listFeedItems(options: { isPublicRequest: boolean; limit: number; cursor?: string }): Promise<{
     items: FeedItem[];
     nextCursor: string | null;
   }>;
-};
-
-/** Looks up a card's source and its notes. Production passes the database's own query functions. */
-export type CardLookups = {
   getSource(id: string): Promise<Source | null>;
   getNotes(sourceId: string): Promise<Note[]>;
 };
 
-/** A number in [0, 1). Production uses {@link cryptoRandom}; tests pass a fixed sequence. */
+/** A number in [0, 1). */
 export type RandomSource = () => number;
 
-/** A uniform random number in [0, 1) from the Web Crypto API. */
-export function cryptoRandom(): number {
+/** A fresh random seed for one visit's order, from the Web Crypto API. */
+export function newSeed(): number {
   const buffer = new Uint32Array(1);
   crypto.getRandomValues(buffer);
-  return (buffer[0] ?? 0) / 2 ** 32;
+  return buffer[0] ?? 0;
+}
+
+/**
+ * A repeatable random sequence (mulberry32). The same seed always gives the same order, so the batches
+ * loaded while scrolling continue the first screen's order without repeats.
+ *
+ * @param seed - A 32-bit unsigned integer.
+ * @returns The random source.
+ */
+export function seededRandom(seed: number): RandomSource {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
 }
 
 /**
@@ -43,7 +78,7 @@ export function cryptoRandom(): number {
  * @param random - The random source.
  * @returns The shuffled copy.
  */
-export function shuffled<T>(items: readonly T[], random: RandomSource = cryptoRandom): T[] {
+export function shuffled<T>(items: readonly T[], random: RandomSource): T[] {
   const copy = [...items];
   for (let i = copy.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));
@@ -55,7 +90,7 @@ export function shuffled<T>(items: readonly T[], random: RandomSource = cryptoRa
 }
 
 /**
- * A source's name as shown on a card: the uploaded file name, made readable.
+ * A source's name as shown on cards and tags: the file name or category, made readable.
  * `easypeasy-notes` becomes "Easypeasy notes" and `bible_study` becomes "Bible study".
  *
  * @param name - The stored source name.
@@ -66,20 +101,11 @@ export function displaySourceName(name: string): string {
   return words === "" ? "Notes" : words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/**
- * Reads the visible cards (up to {@link MAX_MIX_PAGES} pages), shuffles them and keeps
- * {@link MIX_SIZE}, so each visit shows a different mix from every file. Snoozed cards are already
- * left out by the feed engine.
- *
- * @param reader - The feed engine.
- * @param random - The random source.
- * @returns The cards to show, in display order.
- */
-export async function pickMix(reader: FeedReader, random: RandomSource = cryptoRandom): Promise<FeedItem[]> {
+async function collectVisibleCards(sources: FeedSources): Promise<FeedItem[]> {
   const all: FeedItem[] = [];
   let cursor: string | undefined;
-  for (let page = 0; page < MAX_MIX_PAGES; page++) {
-    const result = await reader.listFeedItems({
+  for (let page = 0; page < MAX_FEED_PAGES; page++) {
+    const result = await sources.listFeedItems({
       isPublicRequest: false,
       limit: 50,
       ...(cursor === undefined ? {} : { cursor }),
@@ -90,33 +116,66 @@ export async function pickMix(reader: FeedReader, random: RandomSource = cryptoR
     }
     cursor = result.nextCursor;
   }
-  return shuffled(all, random).slice(0, MIX_SIZE);
+  return all;
 }
 
 /**
- * Adds each card's source name and note heading. Each source is looked up once, however many of its
- * cards are shown. A card whose source or note is missing still shows, under "Notes" with no heading.
+ * Builds one batch of the feed: every visible card (up to {@link MAX_FEED_PAGES} pages), filtered to
+ * one category when asked, shuffled in the visit's order, then the {@link BATCH_SIZE} cards from
+ * `offset`. Each card gets its category name and note heading. Each source is looked up once, and
+ * notes only for the sources in this batch.
  *
- * @param cards - The cards to label.
- * @param lookups - The source and note queries.
- * @returns The labelled cards, in the same order.
+ * @param sources - The feed engine and the database queries.
+ * @param request - The category (a stored source name, or null for all), the visit's seed and how many
+ * cards have already been shown.
+ * @returns The cards, the total for this filter, and the categories.
  */
-export async function labelCards(cards: readonly FeedItem[], lookups: CardLookups): Promise<MixedCard[]> {
-  const sourceIds = [...new Set(cards.map((card) => card.sourceId))];
+export async function buildFeedBatch(
+  sources: FeedSources,
+  request: { category: string | null; seed: number; offset: number },
+): Promise<FeedBatch> {
+  const visible = await collectVisibleCards(sources);
+  const sourceIds = [...new Set(visible.map((card) => card.sourceId))];
   const names = new Map<string, string>();
-  const titles = new Map<string, string | null>();
   await Promise.all(
     sourceIds.map(async (id) => {
-      const [source, notes] = await Promise.all([lookups.getSource(id), lookups.getNotes(id)]);
-      names.set(id, displaySourceName(source?.name ?? ""));
-      for (const note of notes) {
+      names.set(id, (await sources.getSource(id))?.name ?? "");
+    }),
+  );
+
+  const counts = new Map<string, number>();
+  for (const card of visible) {
+    const name = names.get(card.sourceId) ?? "";
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const categories = [...counts.entries()]
+    .map(([name, count]) => ({ name, label: displaySourceName(name), count }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+
+  const filtered =
+    request.category === null ? visible : visible.filter((card) => names.get(card.sourceId) === request.category);
+  const ordered = shuffled(filtered, seededRandom(request.seed));
+  const batch = ordered.slice(request.offset, request.offset + BATCH_SIZE);
+
+  const titles = new Map<string, string | null>();
+  await Promise.all(
+    [...new Set(batch.map((card) => card.sourceId))].map(async (id) => {
+      for (const note of await sources.getNotes(id)) {
         titles.set(note.id, note.title);
       }
     }),
   );
-  return cards.map((card) => ({
-    ...card,
-    sourceName: names.get(card.sourceId) ?? "Notes",
-    noteTitle: titles.get(card.noteId) ?? null,
-  }));
+
+  return {
+    cards: batch.map((card) => ({
+      id: card.id,
+      cardType: card.cardType,
+      content: card.content,
+      reviewCount: card.reviewCount,
+      sourceName: displaySourceName(names.get(card.sourceId) ?? ""),
+      noteTitle: titles.get(card.noteId) ?? null,
+    })),
+    total: filtered.length,
+    categories,
+  };
 }

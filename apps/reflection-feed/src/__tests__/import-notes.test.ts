@@ -1,7 +1,15 @@
 import { RecallFeedError, ValidationError } from "@recallfeed/core";
 import type { CardType } from "@recallfeed/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MAX_UPLOAD_FILES, importNoteFiles, sourceNameFromFile } from "../import-notes";
+import {
+  CATEGORY_FROM_FILE,
+  CATEGORY_NEW,
+  MAX_UPLOAD_FILES,
+  importNoteFiles,
+  importPastedNotes,
+  resolveCategory,
+  sourceNameFromFile,
+} from "../import-notes";
 import type { NoteImporter } from "../import-notes";
 
 type Call = { content: string; name?: string; cardTypes?: readonly CardType[] };
@@ -134,5 +142,69 @@ describe("importNoteFiles", () => {
     const importer = fakeImporter({ x: new RecallFeedError("Content is not valid Unicode text", "VALIDATION_CONTENT") });
     const result = await importNoteFiles(importer, [md("x.md", "x")], CARD_TYPES);
     expect(result.message).toBe("Not imported: x.md (Content is not valid Unicode text).");
+  });
+});
+
+describe("importNoteFiles with a category", () => {
+  it("puts every file in the chosen category instead of its own name", async () => {
+    const importer = fakeImporter();
+    await importNoteFiles(importer, [md("a.md", "## A\nOne"), md("b.md", "## B\nTwo")], CARD_TYPES, "Finance");
+    expect(importer.calls.map((c) => c.name)).toEqual(["Finance", "Finance"]);
+  });
+});
+
+describe("resolveCategory", () => {
+  it("uses each file's name only when that makes sense", () => {
+    expect(resolveCategory(CATEGORY_FROM_FILE, null, true)).toEqual({ ok: true, category: null });
+    expect(resolveCategory(null, null, true)).toEqual({ ok: true, category: null });
+    expect(resolveCategory(CATEGORY_FROM_FILE, null, false)).toEqual({ ok: false, message: "Choose a category for these notes." });
+    expect(resolveCategory("", null, false)).toEqual({ ok: false, message: "Choose a category for these notes." });
+  });
+
+  it("uses an existing category as chosen", () => {
+    expect(resolveCategory("bible-study", null, false)).toEqual({ ok: true, category: "bible-study" });
+  });
+
+  it("uses the typed name for a new category, trimmed", () => {
+    expect(resolveCategory(CATEGORY_NEW, "  Finance ", false)).toEqual({ ok: true, category: "Finance" });
+    expect(resolveCategory(CATEGORY_NEW, "   ", true)).toEqual({ ok: false, message: "Type a name for the new category." });
+    expect(resolveCategory(CATEGORY_NEW, null, true)).toEqual({ ok: false, message: "Type a name for the new category." });
+  });
+});
+
+describe("importPastedNotes", () => {
+  it("arranges pasted notes and imports them into the category", async () => {
+    const importer = fakeImporter({ Finance: 2 });
+    const result = await importPastedNotes(importer, "Chapter 1- Budget:\n- save first", "Finance", CARD_TYPES);
+    expect(importer.calls).toEqual([{ content: "## Chapter 1: Budget\n\n• save first\n", name: "Finance", cardTypes: CARD_TYPES }]);
+    expect(result).toEqual({ ok: true, message: "Added 2 new cards to Finance.", feedItemsCreated: 2 });
+  });
+
+  it("asks for text when the box is empty, without importing", async () => {
+    const importer = fakeImporter();
+    expect(await importPastedNotes(importer, "  \n ", "Finance", CARD_TYPES)).toEqual({
+      ok: false,
+      message: "Paste or type some notes first.",
+      feedItemsCreated: 0,
+    });
+    expect(await importPastedNotes(importer, null, "Finance", CARD_TYPES)).toMatchObject({ ok: false });
+    expect(importer.calls).toHaveLength(0);
+  });
+
+  it("says so when the notes are already there", async () => {
+    const result = await importPastedNotes(fakeImporter({ Finance: 0 }), "Some text here.", "Finance", CARD_TYPES);
+    expect(result.message).toBe("No new cards: these notes are already in your feed.");
+  });
+
+  it("shows a validation problem, and hides anything else", async () => {
+    const tooBig = new ValidationError("Content is too large: 200000 bytes (maximum 102400)", "VALIDATION_SIZE");
+    expect((await importPastedNotes(fakeImporter({ Finance: tooBig }), "text", "Finance", CARD_TYPES)).message).toBe(
+      "Not imported: Content is too large: 200000 bytes (maximum 102400).",
+    );
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const result = await importPastedNotes(fakeImporter({ Finance: new Error("db.example down") }), "private words", "Finance", CARD_TYPES);
+    expect(result).toEqual({ ok: false, message: "Not imported: the notes could not be saved.", feedItemsCreated: 0 });
+    expect(JSON.stringify(log.mock.calls)).not.toContain("private words");
+    expect(JSON.stringify(log.mock.calls)).not.toContain("db.example");
   });
 });
