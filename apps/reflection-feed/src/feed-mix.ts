@@ -15,6 +15,8 @@ export const MAX_FEED_PAGES = 10;
 /** What the page needs to show one card. Plain data, so it can be sent to the browser. */
 export type CardView = {
   id: string;
+  /** The note the card came from. A note can have several cards (an original and a highlight). */
+  noteId: string;
   cardType: CardType;
   content: string;
   reviewCount: number;
@@ -191,6 +193,7 @@ export async function buildFeedBatch(
   return {
     cards: batch.map((card) => ({
       id: card.id,
+      noteId: card.noteId,
       cardType: card.cardType,
       content: card.content,
       reviewCount: card.reviewCount,

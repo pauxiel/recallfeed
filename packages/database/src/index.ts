@@ -27,6 +27,7 @@ export {
   getFeedItemCandidates,
   insertFeedItem,
   insertFeedItems,
+  listFeedItemsByNote,
 } from "./queries/feed-items";
 export type { CandidateOptions, CandidateOrder, CandidatePosition, NewFeedItem } from "./queries/feed-items";
 

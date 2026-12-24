@@ -222,6 +222,7 @@ export async function updateFeedItemReview(
 **`queries/feed-items.ts`**
 - `createFeedItem(db, input)` → `FeedItem`
 - `getFeedItemById(db, id)` → `FeedItem | null`
+- `listFeedItemsByNote(db, noteId)` → `FeedItem[]` — every card of one note, including unpublished and snoozed ones
 - `getFeedItemByNoteAndType(db, noteId, cardType)` → `FeedItem | null` — prevents duplicate card types per note
 - `listFeedItemsForResurfacing(db, options)` → `FeedItem[]` — fetches candidates respecting `snoozedUntil`, `isPublished` filter, and `enabledCardTypes`
 - `updateFeedItem(db, id, update)` → `FeedItem | null`

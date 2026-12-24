@@ -1,6 +1,6 @@
 "use server";
 
-import { getNotesBySourceId, getSourceById } from "@recallfeed/database";
+import { deleteNote, getNoteById, getNotesBySourceId, getSourceById, listFeedItemsByNote } from "@recallfeed/database";
 import { DEFAULT_SNOOZE_HOURS, MAX_SOURCE_NAME_LENGTH, parseImportCardTypes } from "@recallfeed/feed-engine";
 import { revalidatePath } from "next/cache";
 import { requestFeed } from "../feed";
@@ -10,8 +10,10 @@ import type { CardView, FeedSources } from "../feed-mix";
 import { importNoteFiles, importPastedNotes, resolveCategory } from "../import-notes";
 import type { UploadNotesState } from "../import-notes";
 import { isCardId, parsePictureKey } from "../pictures";
-import { attachStoredPicture, loadPictures, removeStoredPicture, unlinkStoredPicture } from "../picture-store";
-import type { PictureChange } from "../picture-store";
+import { attachStoredPicture, loadPictures, moveCardLinks, removeStoredPicture, unlinkStoredPicture } from "../picture-store";
+import type { PictureChange, PictureLinks } from "../picture-store";
+import { deleteNoteForCard, noteForCard, replaceNote } from "../note-edits";
+import type { NoteEditor, NoteForEdit } from "../note-edits";
 import { makeAiPictures, savePictures } from "../picture-uploads";
 import type { PictureFormState } from "../picture-uploads";
 import { MAX_SEARCH_LENGTH, cardName, searchCardsForPicture } from "../search";
@@ -232,4 +234,132 @@ export async function deleteLibraryPicture(pictureKey: string): Promise<PictureC
     return refused("That picture is not in the library.");
   }
   return removeStoredPicture(env.IMAGES, pictureKey);
+}
+
+/** The database lookups and writes that editing and deleting notes use. */
+function noteEditor(engine: RequestFeed["engine"], db: RequestFeed["db"]): NoteEditor {
+  return {
+    getCard: (id) => engine.getFeedItem(id, { isPublicRequest: false }),
+    getNote: (id) => getNoteById(db, id),
+    getCardsOfNote: (noteId) => listFeedItemsByNote(db, noteId),
+    getSource: (id) => getSourceById(db, id),
+    importMarkdown: (content, metadata) => engine.importMarkdown(content, metadata),
+    deleteNote: (id) => deleteNote(db, id),
+  };
+}
+
+/** What the feed needs after an edit or delete, to update in place without a new shuffle. */
+export type NoteChange = {
+  ok: boolean;
+  message: string;
+  /** The note the card came from. Empty when nothing changed. */
+  noteId: string;
+  /** Cards to take off the page. */
+  removedCardIds: string[];
+  /** Cards to put where the first removed card was (or after the kept note's cards). */
+  newCards: CardView[];
+  /** The kept note's new heading, for its cards still on the page. */
+  keptTitle: string | null;
+  /** Pictures whose card links changed. */
+  links: PictureLinks[];
+};
+
+function failed(message: string): NoteChange {
+  return { ok: false, message, noteId: "", removedCardIds: [], newCards: [], keptTitle: null, links: [] };
+}
+
+/**
+ * The note behind a card, for the edit box.
+ *
+ * @param cardId - The card's id.
+ * @returns The heading and text, or null when the card is gone.
+ */
+export async function loadNoteForEdit(cardId: string): Promise<NoteForEdit | null> {
+  const { engine, db } = await ownerFeed();
+  if (!isCardId(cardId)) {
+    return null;
+  }
+  return noteForCard(noteEditor(engine, db), cardId);
+}
+
+/**
+ * Saves an edited note. The new text is imported into the same category, then the old note is deleted
+ * with its cards and review history (unless only the heading changed). Pictures on the old cards move
+ * to the new cards. The page is not refreshed, so the feed keeps its order.
+ *
+ * @param cardId - The card being edited.
+ * @param title - The edited heading.
+ * @param content - The edited text.
+ * @returns What changed, for the page to apply.
+ */
+export async function saveNoteEdit(cardId: string, title: string, content: string): Promise<NoteChange> {
+  const { env, engine, db } = await ownerFeed();
+  if (!isCardId(cardId) || typeof title !== "string" || typeof content !== "string") {
+    return failed("That note was not found.");
+  }
+  const result = await replaceNote(noteEditor(engine, db), cardId, { title, content }, parseImportCardTypes(env.DEFAULT_CARD_TYPES));
+  if (!result.ok) {
+    return failed(result.message);
+  }
+  let links: PictureLinks[] = [];
+  if (env.IMAGES && result.moves.size > 0) {
+    links = await moveCardLinks(env.IMAGES, (await loadPictures(env.IMAGES)).pictures, result.moves);
+  }
+  const first = result.newCards[0];
+  const source = first ? await getSourceById(db, first.sourceId) : null;
+  const titles = new Map((first ? await getNotesBySourceId(db, first.sourceId) : []).map((note) => [note.id, note.title]));
+  const newCards: CardView[] = result.newCards.map((card) => {
+    const picture = links.find((link) => link.cardIds.includes(card.id));
+    return {
+      id: card.id,
+      noteId: card.noteId,
+      cardType: card.cardType,
+      content: card.content,
+      reviewCount: card.reviewCount,
+      sourceName: displaySourceName(source?.name ?? ""),
+      noteTitle: titles.get(card.noteId) ?? null,
+      pictureUrl: picture ? `/media/${picture.key}` : null,
+    };
+  });
+  return {
+    ok: true,
+    message: result.message,
+    noteId: result.noteId,
+    removedCardIds: result.removedCardIds,
+    newCards,
+    keptTitle: result.kept ? result.keptTitle : null,
+    links,
+  };
+}
+
+/**
+ * Deletes the note behind a card, with all its cards and their review history, after the page asked
+ * for confirmation. Pictures on those cards stay in the library with no card picked.
+ *
+ * @param cardId - The card the owner chose Delete on.
+ * @returns What changed, for the page to apply.
+ */
+export async function deleteCardNote(cardId: string): Promise<NoteChange> {
+  const { env, engine, db } = await ownerFeed();
+  if (!isCardId(cardId)) {
+    return failed("That note was not found.");
+  }
+  const result = await deleteNoteForCard(noteEditor(engine, db), cardId);
+  if (!result.ok) {
+    return failed(result.message);
+  }
+  let links: PictureLinks[] = [];
+  if (env.IMAGES && result.removedCardIds.length > 0) {
+    const moves = new Map<string, string | null>(result.removedCardIds.map((id) => [id, null]));
+    links = await moveCardLinks(env.IMAGES, (await loadPictures(env.IMAGES)).pictures, moves);
+  }
+  return {
+    ok: true,
+    message: result.message,
+    noteId: result.noteId,
+    removedCardIds: result.removedCardIds,
+    newCards: [],
+    keptTitle: null,
+    links,
+  };
 }

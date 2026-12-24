@@ -15,6 +15,7 @@ import {
   pictureForLinkedCard,
   pictureKey,
   planPictureAttach,
+  planCardMoves,
   planPictureUnlink,
 } from "../pictures";
 
@@ -156,5 +157,18 @@ describe("parsePictureSettings", () => {
     expect(parsePictureSettings("{not json")).toEqual({ onlyOwn: [] });
     expect(parsePictureSettings('{"onlyOwn":"x"}')).toEqual({ onlyOwn: [] });
     expect(parsePictureSettings("null")).toEqual({ onlyOwn: [] });
+  });
+});
+
+describe("planCardMoves", () => {
+  it("moves a replaced card, drops a deleted one, keeps the rest, and leaves untouched pictures alone", () => {
+    const moves = new Map<string, string | null>([
+      [CARD_A, CARD_C],
+      [CARD_B, null],
+    ]);
+    expect(planCardMoves([CARD_A, CARD_B], moves)).toEqual([CARD_C]);
+    expect(planCardMoves([CARD_B], moves)).toEqual([]);
+    expect(planCardMoves([CARD_C], moves)).toBeNull();
+    expect(planCardMoves([CARD_A, CARD_C], moves)).toEqual([CARD_C]);
   });
 });

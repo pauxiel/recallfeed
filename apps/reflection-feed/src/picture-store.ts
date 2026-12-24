@@ -5,6 +5,7 @@ import {
   parsePictureKey,
   parsePictureSettings,
   pictureContentType,
+  planCardMoves,
   planPictureAttach,
   planPictureUnlink,
 } from "./pictures";
@@ -276,4 +277,31 @@ export async function servePicture(bucket: PictureBucket | undefined, key: strin
       "X-Content-Type-Options": "nosniff",
     },
   });
+}
+
+/** One picture's links after a change: the key and the cards it is on now. */
+export type PictureLinks = { key: string; cardIds: string[] };
+
+/**
+ * Moves picture links off cards that were replaced (an edited note) or drops them from cards that
+ * were deleted. The files always stay in the library.
+ *
+ * @param bucket - The R2 bucket.
+ * @param pictures - The pictures just loaded.
+ * @param moves - Old card id to its replacement, or to null to drop the link. See {@link planCardMoves}.
+ * @returns The pictures whose links changed, with their new card lists.
+ */
+export async function moveCardLinks(
+  bucket: PictureBucket,
+  pictures: readonly LinkedPicture[],
+  moves: ReadonlyMap<string, string | null>,
+): Promise<PictureLinks[]> {
+  const changed: PictureLinks[] = [];
+  for (const picture of pictures) {
+    const cardIds = planCardMoves(picture.cardIds, moves);
+    if (cardIds !== null && (await replacePictureLinks(bucket, picture.key, cardIds))) {
+      changed.push({ key: picture.key, cardIds });
+    }
+  }
+  return changed;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getFeedItemById, insertFeedItem } from "../feed-items";
+import { getFeedItemById, insertFeedItem, listFeedItemsByNote } from "../feed-items";
 import { deleteNote, getNoteById, getNotesBySourceId, upsertNotes } from "../notes";
 import { insertReviewEvent, listReviewEventsByFeedItem } from "../review-events";
 import { deleteSource, getSourceById, listSources, upsertSource } from "../sources";
@@ -39,6 +39,21 @@ describe.skipIf(databaseUrl === "")("note and source deletes (real PostgreSQL th
     expect((await getNoteById(db, first.id))?.content).toBe(first.content);
     expect(await getNoteById(db, crypto.randomUUID())).toBeNull();
     expect(await getNoteById(db, "not-a-uuid")).toBeNull();
+  });
+
+  it("listFeedItemsByNote lists only that note's cards, and nothing for a malformed id", async () => {
+    const { db, notes, cards } = await seed();
+    const first = notes[0]!;
+    const highlight = await insertFeedItem(db, {
+      noteId: first.id,
+      sourceId: first.sourceId,
+      cardType: "highlight",
+      content: "a line",
+      isAiGenerated: false,
+    });
+    expect((await listFeedItemsByNote(db, first.id)).map((card) => card.id)).toEqual([cards[0]!.id, highlight!.id]);
+    expect(await listFeedItemsByNote(db, "nope")).toEqual([]);
+    expect(await listFeedItemsByNote(db, crypto.randomUUID())).toEqual([]);
   });
 
   it("deleteNote removes the note, its cards and their review events, and nothing else", async () => {

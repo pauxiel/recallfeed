@@ -21,6 +21,7 @@ Exported from `src/index.ts`.
 | `createDb(databaseUrl)` | Request-scoped Neon SQL client over HTTP. Call it inside a handler with `env.DATABASE_URL`, never at module load. No pooling, retry wrapper, or transaction helper in the MVP. |
 | `DbClient`, `DatabaseEnv` | Types for the client and the `DATABASE_URL` binding. |
 | `listSources(db)`, `deleteSource(db, id)` | Every source, oldest first; and a permanent delete of one source with its notes, cards and review events (one statement, returns `{ deleted, feedItemIds }`). |
+| `listFeedItemsByNote(db, noteId)` | Every card of one note, oldest first, including unpublished and snoozed ones. |
 | `getNoteById(db, id)`, `deleteNote(db, id)` | One note; and a permanent delete of one note with its cards and their review events (one statement, returns `{ deleted, feedItemIds }`). Content is never edited in place: import the new text, then delete the old note. |
 
 Use `sql.query(text, params)` for parameterized queries built from strings.
