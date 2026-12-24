@@ -124,3 +124,28 @@ export function toReviewEvent(row: Row): ReviewEvent {
     createdAt: date(row, "created_at"),
   };
 }
+
+/** What a delete removed. */
+export type DeletedRows = {
+  /** True if the row existed and is now gone. */
+  deleted: boolean;
+  /** The cards that were removed with it, so the caller can clean up anything it keeps about them. */
+  feedItemIds: string[];
+};
+
+/**
+ * Reads the `{ deleted, feed_item_ids }` row that the delete queries return.
+ *
+ * @param row - The single result row, if any.
+ * @returns Whether a row was deleted, and the card IDs removed with it.
+ */
+export function deletedRows(row: Row | undefined): DeletedRows {
+  if (row === undefined) {
+    return { deleted: false, feedItemIds: [] };
+  }
+  const ids = row.feed_item_ids;
+  if (!Array.isArray(ids) || !ids.every((value): value is string => typeof value === "string")) {
+    throw new TypeError('Expected column "feed_item_ids" to be a JSON array of strings');
+  }
+  return { deleted: integer(row, "deleted") > 0, feedItemIds: ids };
+}

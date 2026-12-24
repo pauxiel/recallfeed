@@ -24,7 +24,7 @@ describe.skipIf(databaseUrl === "")("FeedEngine (real PostgreSQL through the pro
       const name = uniqueName("happy");
       const result = await new FeedEngine(db).importMarkdown(doc(name), { name });
 
-      expect(Object.keys(result).sort()).toEqual(["feedItemIds", "feedItemsCreated", "notesImported", "queued", "sourceId"]);
+      expect(Object.keys(result).sort()).toEqual(["feedItemIds", "feedItemsCreated", "noteIds", "notesImported", "queued", "sourceId"]);
       expect(result).toMatchObject({ queued: false, notesImported: 2, feedItemsCreated: 2 });
       expect(await counts(result.sourceId)).toEqual({ notes: 2, cards: 2 });
 
@@ -65,6 +65,21 @@ describe.skipIf(databaseUrl === "")("FeedEngine (real PostgreSQL through the pro
       expect(grown.feedItemIds).toHaveLength(1);
       expect(first.feedItemIds).not.toContain(grown.feedItemIds[0]);
       expect(rows.map((row) => String(row.id))).toContain(grown.feedItemIds[0]);
+    });
+
+    it("noteIds lists every stored note, new and existing, so a re-import with only a new heading keeps the same note", async () => {
+      const db = testDb();
+      const name = uniqueName("noteids");
+      const engine = new FeedEngine(db);
+
+      const first = await engine.importMarkdown(doc(name), { name });
+      const rows = await db.query("SELECT id FROM notes WHERE source_id = $1", [first.sourceId]);
+      expect(first.noteIds).toHaveLength(first.notesImported);
+      expect([...first.noteIds].sort()).toEqual(rows.map((row) => String(row.id)).sort());
+
+      const renamed = await engine.importMarkdown(doc(name).replace(`# First ${name}`, `# Renamed ${name}`), { name });
+      expect(renamed.feedItemIds).toEqual([]);
+      expect([...renamed.noteIds].sort()).toEqual([...first.noteIds].sort());
     });
 
     it("with several card types, feedItemIds lists the cards of every type", async () => {

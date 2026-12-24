@@ -20,6 +20,8 @@ Exported from `src/index.ts`.
 |---|---|
 | `createDb(databaseUrl)` | Request-scoped Neon SQL client over HTTP. Call it inside a handler with `env.DATABASE_URL`, never at module load. No pooling, retry wrapper, or transaction helper in the MVP. |
 | `DbClient`, `DatabaseEnv` | Types for the client and the `DATABASE_URL` binding. |
+| `listSources(db)`, `deleteSource(db, id)` | Every source, oldest first; and a permanent delete of one source with its notes, cards and review events (one statement, returns `{ deleted, feedItemIds }`). |
+| `getNoteById(db, id)`, `deleteNote(db, id)` | One note; and a permanent delete of one note with its cards and their review events (one statement, returns `{ deleted, feedItemIds }`). Content is never edited in place: import the new text, then delete the old note. |
 
 Use `sql.query(text, params)` for parameterized queries built from strings.
 
@@ -102,4 +104,4 @@ integration run.
 | `MAX_SNOOZE_HOURS` | 8760, the longest snooze accepted. |
 
 The review log is immutable by construction: the module has no function that updates or deletes an event, and
-a test fails if one is added. (Deleting a source still removes its cards' events through the foreign key.)
+a test fails if one is added. (Deleting a note or a source still removes its cards' events through the foreign key.)

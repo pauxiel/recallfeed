@@ -8,10 +8,17 @@
 export { createDb } from "./client";
 export type { DatabaseEnv, DbClient } from "./client";
 
-export { getSourceById, updateSourceSyncedAt, upsertSource } from "./queries/sources";
+export { deleteSource, getSourceById, listSources, updateSourceSyncedAt, upsertSource } from "./queries/sources";
 export type { SourceInput } from "./queries/sources";
 
-export { getNotesBySourceId, getNotesMissingCardType, upsertNote, upsertNotes } from "./queries/notes";
+export {
+  deleteNote,
+  getNoteById,
+  getNotesBySourceId,
+  getNotesMissingCardType,
+  upsertNote,
+  upsertNotes,
+} from "./queries/notes";
 export type { UpsertedNote } from "./queries/notes";
 
 export {
@@ -31,6 +38,7 @@ export {
 } from "./queries/review-events";
 
 export { isUuid } from "./queries/rows";
+export type { DeletedRows } from "./queries/rows";
 
 // Test aid: counts driver HTTP requests (Worker subrequests) made by an operation.
 export { countHttpRequests } from "./count-requests";

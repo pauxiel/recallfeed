@@ -35,6 +35,11 @@ export type MarkdownImportResult = ImportResult & {
   queued: false;
   /** Notes now stored for this import, new and already-existing ones alike. */
   notesImported: number;
+  /**
+   * The IDs of those notes, new and already-existing alike, in the order the text holds them. Its length
+   * is always `notesImported`. A caller replacing a note can check whether the old note is among them.
+   */
+  noteIds: string[];
   /** Cards this import created. Zero when every note already had its card. */
   feedItemsCreated: number;
   /**
@@ -87,7 +92,7 @@ export class FeedEngine {
    * so notes deduplicate within that source and not across sources. `cardTypes` is what
    * `parseImportCardTypes` returns; omitted, only `original` cards are created. Re-importing with
    * more types adds the missing cards to notes that already exist.
-   * @returns Spec 05's `{ sourceId, queued, notesImported, feedItemsCreated }` plus `feedItemIds`.
+   * @returns Spec 05's `{ sourceId, queued, notesImported, feedItemsCreated }` plus `noteIds` and `feedItemIds`.
    * @throws ValidationError for input that fails {@link assertValidImport}, or a card type without a
    * generator.
    */
@@ -106,7 +111,14 @@ export class FeedEngine {
     const feedItemIds = await createFeedItems(this.db, source.id, cardTypes);
     await updateSourceSyncedAt(this.db, source.id, new Date());
 
-    return { sourceId: source.id, queued: false, notesImported: stored.length, feedItemsCreated: feedItemIds.length, feedItemIds };
+    return {
+      sourceId: source.id,
+      queued: false,
+      notesImported: stored.length,
+      noteIds: stored.map((entry) => entry.note.id),
+      feedItemsCreated: feedItemIds.length,
+      feedItemIds,
+    };
   }
 
   /**

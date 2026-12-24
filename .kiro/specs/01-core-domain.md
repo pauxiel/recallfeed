@@ -92,7 +92,7 @@ type CardType = "original" | "highlight" | "summary" | "reflection_prompt" | "co
 
 ### `ReviewEvent`
 
-An immutable log of a user interaction with a feed item. Never updated or deleted after creation.
+An immutable log of a user interaction with a feed item. Never updated after creation, and never deleted on its own; deleting the card's note or source removes it.
 
 ```ts
 type ReviewEvent = {

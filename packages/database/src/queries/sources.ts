@@ -1,6 +1,7 @@
 import type { Source, SourceType } from "@recallfeed/core";
 import type { DbClient } from "../client";
-import { isUuid, toSource } from "./rows";
+import { deletedRows, isUuid, toSource } from "./rows";
+import type { DeletedRows } from "./rows";
 
 /** The fields `upsertSource` accepts. */
 export type SourceInput = {
@@ -87,4 +88,39 @@ export async function updateSourceSyncedAt(db: DbClient, id: string, syncedAt: D
     id,
     syncedAt.toISOString(),
   ]);
+}
+
+/**
+ * Lists every source, oldest first.
+ *
+ * @param db - A request-scoped client from `createDb`.
+ * @returns All sources, ordered by `created_at` then `id`.
+ */
+export async function listSources(db: DbClient): Promise<Source[]> {
+  const rows = await db.query("SELECT * FROM sources ORDER BY created_at ASC, id ASC");
+  return rows.map(toSource);
+}
+
+/**
+ * Deletes a source and, through the schema's `ON DELETE CASCADE`, its notes, their cards and those
+ * cards' review events. This cannot be undone.
+ *
+ * One statement: the card IDs are read from the same snapshot the delete runs against.
+ *
+ * @param db - A request-scoped client from `createDb`.
+ * @param id - The source UUID. A malformed or unknown ID deletes nothing.
+ * @returns Whether the source existed, and the IDs of the cards removed with it.
+ */
+export async function deleteSource(db: DbClient, id: string): Promise<DeletedRows> {
+  if (!isUuid(id)) {
+    return { deleted: false, feedItemIds: [] };
+  }
+  const rows = await db.query(
+    `WITH cards AS (SELECT id FROM feed_items WHERE source_id = $1),
+          gone AS (DELETE FROM sources WHERE id = $1 RETURNING id)
+     SELECT (SELECT count(*)::int FROM gone) AS deleted,
+            COALESCE((SELECT json_agg(id::text) FROM cards), '[]'::json) AS feed_item_ids`,
+    [id],
+  );
+  return deletedRows(rows[0]);
 }

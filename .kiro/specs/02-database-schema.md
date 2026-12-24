@@ -46,7 +46,7 @@ CREATE TABLE sources (
 
 ### `notes`
 
-Normalized imported content. `content` is immutable after import. `content_hash` enables deduplication across re-imports.
+Normalized imported content. `content` is immutable after import: it is never changed in place. To change a note, an application imports the new text and then deletes the old note (`deleteNote`), which removes its cards and their review events through `ON DELETE CASCADE`. `content_hash` enables deduplication across re-imports.
 
 ```sql
 CREATE TABLE notes (
@@ -101,7 +101,7 @@ CREATE INDEX feed_items_last_reviewed_at_idx ON feed_items(last_reviewed_at NULL
 
 ### `review_events`
 
-Immutable audit log of user interactions. Never updated or deleted.
+Immutable audit log of user interactions. Never updated, and never deleted on its own. Deleting a card's note or source removes its events through `ON DELETE CASCADE`.
 
 ```sql
 CREATE TABLE review_events (
@@ -208,13 +208,14 @@ export async function updateFeedItemReview(
 - `getSourceById(db, id)` → `Source | null`
 - `listSources(db)` → `Source[]`
 - `updateSource(db, id, update)` → `Source | null`
-- `deleteSource(db, id)` → `void`
+- `deleteSource(db, id)` → `{ deleted: boolean; feedItemIds: string[] }` — one statement; cascades to notes, cards and review events, and returns the removed card IDs so callers can clean up anything they keep about those cards
 - `updateSourceSyncedAt(db, id, syncedAt)` → `void`
 
 **`queries/notes.ts`**
 - `createNote(db, input)` → `Note`
 - `upsertNote(db, input)` → `{ note: Note; created: boolean }` — inserts or returns existing by `(source_id, content_hash)`, never overwrites content
 - `getNoteById(db, id)` → `Note | null`
+- `deleteNote(db, id)` → `{ deleted: boolean; feedItemIds: string[] }` — one statement; cascades to the note's cards and their review events
 - `listNotesBySource(db, sourceId)` → `Note[]`
 - `countNotesBySource(db, sourceId)` → `number`
 
