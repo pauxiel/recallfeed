@@ -19,8 +19,11 @@ export const AI_PICTURES_PER_RUN = 3;
 /** The Workers AI model used for pictures. */
 export const AI_PICTURE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 
-/** Where a picture goes: a category (null means it may go on any card) and an optional heading. */
+/** Where a picture is filed. This does not put it on a card. Null files it under the library path. */
 export type PictureTarget = { category: string | null; heading: string | null };
+
+/** What the picture forms show after a submission. `keys` are the pictures just saved, unattached. */
+export type PictureFormState = { ok: boolean; message: string; keys: string[] } | null;
 
 /**
  * The part of Workers AI the picture maker uses. The `AI` binding satisfies it. The model's input schema
@@ -56,28 +59,29 @@ function plural(count: number, word: string): string {
 }
 
 /**
- * Saves uploaded pictures for a category or heading.
+ * Saves uploaded pictures into the library. They are not linked to a card.
  *
  * @param bucket - The R2 bucket.
  * @param entries - The form's `pictures` entries. Text entries and empty inputs are ignored.
- * @param target - Where the pictures go.
+ * @param target - Where the file is filed. This does not put the picture on a card.
  * @param newId - Makes a random id (`crypto.randomUUID` in production).
- * @returns The message for the form.
+ * @returns The message for the form, and the keys that were saved.
  */
 export async function savePictures(
   bucket: PictureBucket,
   entries: readonly FormDataEntryValue[],
   target: PictureTarget,
   newId: () => string = () => crypto.randomUUID(),
-): Promise<{ ok: boolean; message: string; saved: number }> {
+): Promise<{ ok: boolean; message: string; saved: number; keys: string[] }> {
   const files = entries.filter((entry): entry is File => typeof entry !== "string" && entry.size > 0);
   if (files.length === 0) {
-    return { ok: false, message: "Choose at least one picture.", saved: 0 };
+    return { ok: false, message: "Choose at least one picture.", saved: 0, keys: [] };
   }
   if (files.length > MAX_PICTURE_FILES) {
-    return { ok: false, message: `Choose at most ${MAX_PICTURE_FILES} pictures at a time.`, saved: 0 };
+    return { ok: false, message: `Choose at most ${MAX_PICTURE_FILES} pictures at a time.`, saved: 0, keys: [] };
   }
   let saved = 0;
+  const keys: string[] = [];
   const failures: string[] = [];
   for (const file of files) {
     if (file.size > MAX_PICTURE_BYTES) {
@@ -92,9 +96,10 @@ export async function savePictures(
       continue;
     }
     if (key === null) {
-      return { ok: false, message: "That category or heading needs at least one letter or number.", saved };
+      return { ok: false, message: "That category or heading needs at least one letter or number.", saved, keys };
     }
     await bucket.put(key, bytes, { httpMetadata: { contentType: `image/${type === "jpg" ? "jpeg" : type}` } });
+    keys.push(key);
     saved += 1;
   }
   const parts: string[] = [];
@@ -104,7 +109,7 @@ export async function savePictures(
   if (failures.length > 0) {
     parts.push(`Not added: ${failures.join(", ")}.`);
   }
-  return { ok: failures.length === 0, message: parts.join(" "), saved };
+  return { ok: failures.length === 0, message: parts.join(" "), saved, keys };
 }
 
 // Calm scenes for each kind of category. Kept free of people and text so the pictures stay gentle,
@@ -177,16 +182,17 @@ function decodeBase64(text: string): Uint8Array {
 }
 
 /**
- * Makes {@link AI_PICTURES_PER_RUN} pictures for a category with Workers AI and saves them as the
- * category's own (their ids start with "ai-"). A failed picture is skipped; the rest still save.
+ * Makes {@link AI_PICTURES_PER_RUN} pictures for a category with Workers AI and saves them in the
+ * library, unattached (their ids start with "ai-"). A failed picture is skipped; the rest still save.
+ * The request to the model is still only `prompt` and `steps`.
  *
  * @param model - Workers AI.
  * @param bucket - The R2 bucket.
- * @param category - The category's stored name.
+ * @param category - The category's stored name, used only to choose a calm scene.
  * @param label - The category's display name, for the message.
  * @param newId - Makes a random id.
  * @param start - Which of the category's scenes to start from, so repeated runs vary.
- * @returns The message for the form.
+ * @returns The message for the form, and the keys that were saved.
  */
 export async function makeAiPictures(
   model: PictureModel,
@@ -195,8 +201,9 @@ export async function makeAiPictures(
   label: string,
   newId: () => string = () => crypto.randomUUID(),
   start: () => number = () => Math.floor(Math.random() * 1_000_000),
-): Promise<{ ok: boolean; message: string; saved: number }> {
+): Promise<{ ok: boolean; message: string; saved: number; keys: string[] }> {
   let saved = 0;
+  const keys: string[] = [];
   const first = start();
   for (let i = 0; i < AI_PICTURES_PER_RUN; i++) {
     try {
@@ -208,6 +215,7 @@ export async function makeAiPictures(
         continue;
       }
       await bucket.put(key, bytes, { httpMetadata: { contentType: `image/${type === "jpg" ? "jpeg" : type}` } });
+      keys.push(key);
       saved += 1;
     } catch (error) {
       // The model's message says why it refused (for example an invalid input). Prompts are fixed scenes,
@@ -221,11 +229,12 @@ export async function makeAiPictures(
     }
   }
   if (saved === 0) {
-    return { ok: false, message: "No pictures were made. Try again in a little while.", saved };
+    return { ok: false, message: "No pictures were made. Try again in a little while.", saved, keys };
   }
   return {
     ok: saved === AI_PICTURES_PER_RUN,
     message: `Made ${plural(saved, "picture")} for ${label}.`,
     saved,
+    keys,
   };
 }

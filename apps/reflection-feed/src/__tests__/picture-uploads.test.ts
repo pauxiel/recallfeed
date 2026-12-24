@@ -17,8 +17,8 @@ const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70]);
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);
 const WEBP = new TextEncoder().encode("RIFF\u0000\u0000\u0000\u0000WEBPVP8 ");
 
-function bucket(): PictureBucket & { saved: { key: string; type: string | undefined; size: number }[] } {
-  const saved: { key: string; type: string | undefined; size: number }[] = [];
+function bucket(): PictureBucket & { saved: { key: string; type: string | undefined; size: number; cards: string | undefined }[] } {
+  const saved: { key: string; type: string | undefined; size: number; cards: string | undefined }[] = [];
   return {
     saved,
     async list() {
@@ -28,7 +28,15 @@ function bucket(): PictureBucket & { saved: { key: string; type: string | undefi
       return null;
     },
     async put(key, value, options) {
-      saved.push({ key, type: options?.httpMetadata?.contentType, size: (value as Uint8Array).length });
+      saved.push({
+        key,
+        type: options?.httpMetadata?.contentType,
+        size: (value as Uint8Array).length,
+        cards: options?.customMetadata?.cards,
+      });
+    },
+    async delete() {
+      return undefined;
     },
   };
 }
@@ -61,7 +69,9 @@ describe("savePictures", () => {
     const files = [new File([JPEG], "a.jpg"), new File([PNG], "b.png")];
     const result = await savePictures(store, files, { category: "Bible study", heading: "word for new season" }, nextId);
 
-    expect(result).toEqual({ ok: true, message: "Added 2 pictures.", saved: 2 });
+    expect(result).toMatchObject({ ok: true, message: "Added 2 pictures.", saved: 2 });
+    expect(result.keys).toHaveLength(2);
+    expect(store.saved.every((item) => item.cards === undefined)).toBe(true);
     expect(store.saved.map((s) => [parsePictureKey(s.key)?.category, parsePictureKey(s.key)?.heading, s.type])).toEqual([
       ["biblestudy", "wordfornewseason", "image/jpeg"],
       ["biblestudy", "wordfornewseason", "image/png"],
@@ -79,11 +89,12 @@ describe("savePictures", () => {
     const big = new File([new Uint8Array(MAX_PICTURE_BYTES + 1)], "huge.jpg");
     const svg = new File(["<svg/>"], "drawing.jpg");
     const result = await savePictures(store, [big, svg, new File([JPEG], "ok.jpg")], { category: "Finance", heading: null }, nextId);
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       ok: false,
       message: "Added 1 picture. Not added: huge.jpg (too large), drawing.jpg (not a JPEG, PNG or WebP picture).",
       saved: 1,
     });
+    expect(result.keys).toHaveLength(1);
     expect(store.saved).toHaveLength(1);
   });
 
@@ -93,6 +104,7 @@ describe("savePictures", () => {
       ok: false,
       message: "Choose at least one picture.",
       saved: 0,
+      keys: [],
     });
     const many = Array.from({ length: MAX_PICTURE_FILES + 1 }, (_, i) => new File([JPEG], `${i}.jpg`));
     expect((await savePictures(store, many, { category: "Finance", heading: null })).message).toBe(
@@ -142,7 +154,9 @@ describe("makeAiPictures", () => {
       },
     };
     const result = await makeAiPictures(model, store, "bible-study", "Bible study", nextId, () => 0);
-    expect(result).toEqual({ ok: true, message: `Made ${AI_PICTURES_PER_RUN} pictures for Bible study.`, saved: AI_PICTURES_PER_RUN });
+    expect(result).toMatchObject({ ok: true, message: `Made ${AI_PICTURES_PER_RUN} pictures for Bible study.`, saved: AI_PICTURES_PER_RUN });
+    expect(result.keys).toHaveLength(AI_PICTURES_PER_RUN);
+    expect(store.saved.every((item) => item.cards === undefined)).toBe(true);
     expect(prompts).toHaveLength(AI_PICTURES_PER_RUN);
     expect(new Set(prompts).size).toBe(AI_PICTURES_PER_RUN);
     for (const saved of store.saved) {
@@ -166,7 +180,8 @@ describe("makeAiPictures", () => {
       },
     };
     const result = await makeAiPictures(model, store, "Finance", "Finance", nextId, () => 0);
-    expect(result).toEqual({ ok: false, message: "Made 1 picture for Finance.", saved: 1 });
+    expect(result).toMatchObject({ ok: false, message: "Made 1 picture for Finance.", saved: 1 });
+    expect(result.keys).toHaveLength(1);
   });
 
   it("says so when nothing could be made", async () => {
@@ -180,6 +195,7 @@ describe("makeAiPictures", () => {
       ok: false,
       message: "No pictures were made. Try again in a little while.",
       saved: 0,
+      keys: [],
     });
   });
 });

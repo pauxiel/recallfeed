@@ -162,13 +162,19 @@ so DevRecall and the starter are unaffected.
 
 - **Private.** The bucket has no public access. Pictures are served by the Worker at `/media/<key>`, after the same
   Access token and owner check as every other path, with `Cache-Control: private`.
-- **No database schema.** A picture's category and heading are encoded in its key
-  (`pictures/<category>/<heading>/<id>.<ext>`). Per-category settings sit in `settings/pictures.json` in the bucket.
+- **No database schema.** Pictures are stored under `pictures/<category>/<heading>/<id>.<ext>`, but that path is only
+  a filing name. A picture shows on a card only when the owner picks that card. The picked card ids are kept in the
+  picture object's own R2 custom metadata (`cards`), so deleting the object removes the file and every link at once.
+- **Photo library.** New uploads and AI pictures land in the library labelled "No card picked yet". A card holds one
+  picture, and one picture may be on at most two cards; a third is refused. Removing a picture from a card keeps the
+  file. Deleting it from the library, after a confirm, deletes the R2 object. Changing links rewrites the object
+  (R2 has no metadata-only update), which is cheap at about 1600 pixels per picture.
+- **Old picture settings.** `settings/pictures.json` (`onlyOwn`) is still read but no longer places pictures.
 - **Free tier.** 10 GB-month of Standard storage, 1 million Class A and 10 million Class B operations a month. Pictures
   are shrunk to about 1600 pixels before upload.
 
-Workers AI makes optional category pictures (`@cf/black-forest-labs/flux-1-schnell`), only when the owner asks. Prompts
-are calm scenes chosen by category type, never the note's own text. The free allocation is 10,000 Neurons a day.
+Workers AI makes optional pictures (`@cf/black-forest-labs/flux-1-schnell`), only when the owner asks. They follow the
+same library rules as uploaded pictures. Prompts are calm scenes chosen by category type, never the note's own text. The free allocation is 10,000 Neurons a day.
 
 ---
 

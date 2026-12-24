@@ -1,27 +1,27 @@
 import { describe, expect, it } from "vitest";
 import {
   ANYWHERE,
-  PICTURE_SHARE,
+  CARD_LINKS_METADATA,
+  MAX_PICTURE_CARDS,
+  NO_CARD_PICKED_LABEL,
+  cardIdsFromMetadata,
+  cardsAlreadyUsingPicture,
   compactName,
+  libraryLabel,
+  metadataForCardIds,
   parsePictureKey,
   parsePictureSettings,
   pictureContentType,
-  pictureForCard,
+  pictureForLinkedCard,
   pictureKey,
+  planPictureAttach,
+  planPictureUnlink,
 } from "../pictures";
-import type { Picture } from "../pictures";
 
 const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
-
-function pic(category: string, heading: string, n: number, ai = false): Picture {
-  const id = `${ai ? "ai-" : ""}${String(n).padStart(8, "0")}`;
-  return { key: `pictures/${category}/${heading}/${id}.jpg`, category, heading, isAi: ai };
-}
-
-/** Card ids that look like real UUIDs. */
-function ids(count: number): string[] {
-  return Array.from({ length: count }, (_, i) => `${i.toString(16).padStart(8, "0")}-aaaa-4bbb-8ccc-${String(i).padStart(12, "0")}`);
-}
+const CARD_A = "11111111-1111-4111-8111-111111111111";
+const CARD_B = "22222222-2222-4222-8222-222222222222";
+const CARD_C = "33333333-3333-4333-8333-333333333333";
 
 describe("compactName", () => {
   it("makes different spellings of a name match", () => {
@@ -83,66 +83,66 @@ describe("pictureKey and parsePictureKey", () => {
   });
 });
 
-describe("pictureForCard", () => {
-  const noSettings = { onlyOwn: [] };
-
-  it("always shows a picture made for the card's heading", () => {
-    const pictures = [pic("biblestudy", "wordfornewseason", 1), pic("biblestudy", "_", 2)];
-    for (const id of ids(50)) {
-      expect(
-        pictureForCard({ id, category: "Bible study", heading: "word for new season (part 3 of 3)" }, pictures, noSettings),
-      ).toBe(pictures[0]?.key);
-    }
+describe("library label", () => {
+  it("labels a picture with no card picked", () => {
+    expect(NO_CARD_PICKED_LABEL).toBe("No card picked yet");
+    expect(libraryLabel([], () => "Budget")).toBe("No card picked yet");
   });
 
-  it("shows a picture on roughly the configured share of other cards, not all", () => {
-    const pictures = [pic("finance", "_", 1)];
-    const shown = ids(1000).filter((id) => pictureForCard({ id, category: "Finance", heading: "Budget" }, pictures, noSettings));
-    expect(shown.length).toBeGreaterThan(PICTURE_SHARE * 10 - 80);
-    expect(shown.length).toBeLessThan(PICTURE_SHARE * 10 + 80);
+  it("does not guess a label when a picture is already over the two-card cap", () => {
+    expect(libraryLabel([CARD_A, CARD_B, CARD_C], () => "Budget")).toBe("No card picked yet");
+    expect(MAX_PICTURE_CARDS).toBe(2);
   });
 
-  it("gives a card the same picture every time", () => {
-    const pictures = [1, 2, 3, 4].map((n) => pic("finance", "_", n));
-    for (const id of ids(30)) {
-      const card = { id, category: "Finance", heading: null };
-      expect(pictureForCard(card, pictures, noSettings)).toBe(pictureForCard(card, pictures, noSettings));
-    }
-  });
-
-  it("spreads a category's pictures across its cards", () => {
-    const pictures = [1, 2, 3, 4].map((n) => pic("finance", "_", n));
-    const used = new Set(ids(200).map((id) => pictureForCard({ id, category: "Finance", heading: null }, pictures, noSettings)));
-    expect(used.size).toBe(5);
-  });
-
-  it("uses a category's heading pictures and AI pictures for its other cards too", () => {
-    const pictures = [pic("finance", "the7babysteps", 1), pic("finance", "_", 2, true)];
-    const used = new Set(ids(200).map((id) => pictureForCard({ id, category: "Finance", heading: "Budget" }, pictures, noSettings)));
-    expect(used).toEqual(new Set([null, pictures[0]?.key, pictures[1]?.key]));
-  });
-
-  it("mixes in pictures for any card, but never another category's", () => {
-    const pictures = [pic("finance", "_", 1), pic(ANYWHERE, "_", 2), pic("growth", "_", 3)];
-    const used = new Set(ids(300).map((id) => pictureForCard({ id, category: "Finance", heading: null }, pictures, noSettings)));
-    expect(used).toEqual(new Set([null, pictures[0]?.key, pictures[1]?.key]));
-  });
-
-  it("keeps any-card pictures off categories set to use only their own", () => {
-    const pictures = [pic("easypeasynotes", "_", 1), pic(ANYWHERE, "_", 2)];
-    const settings = { onlyOwn: ["easypeasynotes"] };
-    const used = new Set(
-      ids(300).map((id) => pictureForCard({ id, category: "Easypeasy notes", heading: "Chapter 2" }, pictures, settings)),
+  it("names the cards a picture is on", () => {
+    expect(libraryLabel([CARD_A, CARD_B], (id) => (id === CARD_A ? "Word for new season" : "Budget"))).toBe(
+      "Word for new season, Budget",
     );
-    expect(used).toEqual(new Set([null, pictures[0]?.key]));
+  });
+});
+
+describe("picture links", () => {
+  const headingKey = `pictures/biblestudy/wordfornewseason/${ID}.jpg`;
+  const anywhereKey = `pictures/${ANYWHERE}/_/${ID}.png`;
+
+  it("does not show a picture until that card is attached", () => {
+    const unattached = [
+      { key: headingKey, cardIds: [] },
+      { key: anywhereKey, cardIds: [] },
+    ];
+    expect(pictureForLinkedCard(CARD_A, unattached)).toBeNull();
+    expect(pictureForLinkedCard(CARD_B, unattached)).toBeNull();
+    expect(pictureForLinkedCard(CARD_A, [{ key: headingKey, cardIds: [CARD_A] }])).toBe(headingKey);
   });
 
-  it("shows nothing when there is no suitable picture", () => {
-    const settings = { onlyOwn: ["easypeasynotes"] };
-    for (const id of ids(50)) {
-      expect(pictureForCard({ id, category: "Easypeasy notes", heading: null }, [pic(ANYWHERE, "_", 1)], settings)).toBeNull();
-      expect(pictureForCard({ id, category: "Finance", heading: null }, [], { onlyOwn: [] })).toBeNull();
+  it("refuses a third card and names the cards that already have the picture", () => {
+    const current = [CARD_A, CARD_B];
+    const names = new Map([
+      [CARD_A, "Word for new season (Bible study)"],
+      [CARD_B, "Budget (Finance)"],
+    ]);
+    const refused = planPictureAttach(current, CARD_C, names);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(refused.message).toContain("Word for new season (Bible study)");
+      expect(refused.message).toContain("Budget (Finance)");
+      expect(refused.cardIds).toEqual(current);
     }
+    expect(current).toEqual([CARD_A, CARD_B]);
+    expect(cardsAlreadyUsingPicture(["Word for new season (Bible study)", "Budget (Finance)"])).toContain("Word for new season (Bible study)");
+  });
+
+  it("keeps an existing card when the same picture is chosen again, and drops only the unlinked one", () => {
+    expect(planPictureAttach([CARD_A], CARD_A, new Map()).cardIds).toEqual([CARD_A]);
+    expect(planPictureAttach([CARD_A], CARD_B, new Map())).toEqual({ ok: true, cardIds: [CARD_A, CARD_B] });
+    expect(planPictureUnlink([CARD_A, CARD_B], CARD_A)).toEqual([CARD_B]);
+  });
+
+  it("stores card ids on the picture and ignores anything that is not a card id", () => {
+    expect(metadataForCardIds([CARD_A, CARD_B])).toEqual({ [CARD_LINKS_METADATA]: `${CARD_A},${CARD_B}` });
+    expect(metadataForCardIds([])).toEqual({});
+    expect(cardIdsFromMetadata({ [CARD_LINKS_METADATA]: `${CARD_A}, not-a-card, ${CARD_A}` })).toEqual([CARD_A]);
+    expect(cardIdsFromMetadata(undefined)).toEqual([]);
   });
 });
 

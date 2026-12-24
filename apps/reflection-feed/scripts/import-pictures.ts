@@ -9,7 +9,8 @@
  *
  * Each picture is first shrunk to a JPEG of at most 1600 pixels on its longest side with macOS `sips`
  * (your original file is never changed), then uploaded with `wrangler r2 object put --remote`.
- * `--only-own <category>` records that the category uses only its own pictures, never "any card" ones.
+ * Uploaded pictures are not shown on cards. They stay in the photo library until a card is chosen in the app.
+ * `--only-own <category>` still records the old setting file, but the app no longer uses it to place pictures.
  * `--dry-run` prints what would be uploaded and uploads nothing.
  */
 import { execFileSync } from "node:child_process";

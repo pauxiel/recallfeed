@@ -1,11 +1,14 @@
 /**
- * Pictures on cards: how they are named in storage and which card shows which picture.
+ * Pictures on cards: how they are named in storage, and which card may show which picture.
  *
- * A picture is stored under `pictures/<category>/<heading>/<id>.<ext>`:
- * - `<category>` is the category's compact name ("easypeasynotes" for "Easypeasy notes"), or
- *   {@link ANYWHERE} for a picture that may go on any card.
- * - `<heading>` is the compact heading it belongs to ("wordfornewseason"), or {@link ANY_HEADING}.
- * - `<id>` is random, starting with `ai-` for a picture made by Workers AI.
+ * A picture is stored under `pictures/<category>/<heading>/<id>.<ext>`. The category and heading in
+ * that path are only a filing name. They do not put the picture on a card. A picture shows only when
+ * its stored link names the card, and only on two cards at most. Category-wide pictures, and heading
+ * pictures that used to cover more than two cards, stay in the library with no card picked. Nothing
+ * here chooses two cards for them.
+ *
+ * The links live in the picture object's own metadata, in this app's private bucket. Deleting the
+ * object removes the file and every link. There is no separate picture database.
  *
  * Compact names keep only lower-case letters and digits, so "Watchman Nee", "watchman-nee" and
  * "watchmannee" are the same category, and "(part 2 of 3)" is ignored on headings.
@@ -14,28 +17,38 @@
 /** The storage prefix every picture lives under. */
 export const PICTURE_PREFIX = "pictures/";
 
-/** The category segment for pictures that may go on any card. */
+/** The category segment for pictures that are not filed under one category. */
 export const ANYWHERE = "_any";
 
-/** The heading segment for pictures that belong to a whole category. */
+/** The heading segment for pictures that are not filed under one heading. */
 export const ANY_HEADING = "_";
 
-/** Roughly this share of cards (in percent) shows a category or "anywhere" picture. */
-export const PICTURE_SHARE = 65;
+/** How many cards one picture may be on. A third card is refused. */
+export const MAX_PICTURE_CARDS = 2;
+
+/** The library label for a picture that has not been put on a card. */
+export const NO_CARD_PICKED_LABEL = "No card picked yet";
+
+/** The picture-object metadata key that holds the linked card ids, comma-separated. */
+export const CARD_LINKS_METADATA = "cards";
 
 /** The image types accepted for upload and served back. */
 export const PICTURE_TYPES = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" } as const;
 
-/** One stored picture. */
+/** One stored picture, as read from its key. Links are not part of the key. */
 export type Picture = { key: string; category: string; heading: string; isAi: boolean };
 
-/** Per-category picture settings, kept in the bucket beside the pictures. */
+/** A stored picture plus the cards it was explicitly put on. */
+export type LinkedPicture = Picture & { cardIds: string[] };
+
+/** Per-category picture settings, kept in the bucket beside the pictures. Display no longer reads them. */
 export type PictureSettings = {
   /** Compact category names that use only their own pictures, never "anywhere" ones. */
   onlyOwn: string[];
 };
 
 const KEY_PATTERN = /^pictures\/([a-z0-9]+|_any)\/([a-z0-9]+|_)\/((?:ai-)?[a-z0-9-]{8,64})\.(jpg|png|webp)$/;
+const CARD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PART_SUFFIX = /\s*\(part \d+ of \d+\)\s*$/i;
 
 /**
@@ -97,62 +110,136 @@ export function pictureContentType(key: string): string {
   return PICTURE_TYPES[ext] ?? "application/octet-stream";
 }
 
-/** A stable number from a string (FNV-1a), so a card keeps its picture between visits. */
-function stableHash(text: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash;
-}
-
-function pick(pool: readonly Picture[], seed: string): Picture | null {
-  if (pool.length === 0) {
-    return null;
-  }
-  return pool[stableHash(seed) % pool.length] ?? null;
+/** True for a feed-card id. Links store only these, so a bad value cannot become a card. */
+export function isCardId(value: string): boolean {
+  return CARD_ID.test(value);
 }
 
 /**
- * The picture a card shows, if any.
+ * The card ids stored on a picture. Missing or broken metadata means no card was picked. More than
+ * {@link MAX_PICTURE_CARDS} ids are kept so a later unlink can still see them, but display treats a
+ * picture over the cap as unattached rather than guessing which cards to keep.
  *
- * 1. A picture made for the card's heading always shows.
- * 2. Otherwise about {@link PICTURE_SHARE}% of cards show one, chosen from the category's pictures
- *    (all of them, including ones made for other headings and AI ones), plus the "anywhere" pictures
- *    unless the category is set to use only its own.
- * 3. The choice depends only on the card and the pictures, so a card keeps its picture between visits.
- *
- * @param card - The card's id, category and heading.
- * @param pictures - Every stored picture.
- * @param settings - Per-category settings.
- * @returns The picture's storage key, or null for no picture.
+ * @param metadata - The picture object's custom metadata, if any.
+ * @returns The card ids, in stored order, without duplicates.
  */
-export function pictureForCard(
-  card: { id: string; category: string; heading: string | null },
-  pictures: readonly Picture[],
-  settings: PictureSettings,
-): string | null {
-  const category = compactName(card.category);
-  const heading = card.heading === null ? "" : compactName(card.heading);
-  const own = pictures.filter((picture) => picture.category === category);
+export function cardIdsFromMetadata(metadata: Readonly<Record<string, string>> | undefined): string[] {
+  const raw = metadata?.[CARD_LINKS_METADATA] ?? "";
+  const ids = raw
+    .split(",")
+    .map((part) => part.trim())
+    .filter(isCardId);
+  return [...new Set(ids)];
+}
 
-  if (heading !== "") {
-    const exact = pick(
-      own.filter((picture) => picture.heading === heading),
-      card.id,
-    );
-    if (exact) {
-      return exact.key;
-    }
+/**
+ * Metadata for a picture's card links. An empty list clears the key, so an unlinked picture has no
+ * card stored on it.
+ *
+ * @param cardIds - The cards the picture should be on.
+ * @returns The metadata to write with the object.
+ */
+export function metadataForCardIds(cardIds: readonly string[]): Record<string, string> {
+  const ids = cardIds.filter(isCardId);
+  return ids.length === 0 ? {} : { [CARD_LINKS_METADATA]: ids.join(",") };
+}
+
+/**
+ * The library label for a picture: {@link NO_CARD_PICKED_LABEL} when no card was picked, otherwise
+ * the names of the cards it is on.
+ *
+ * @param cardIds - The picture's linked cards.
+ * @param nameOf - The name of a card id. An unknown id is called "a card".
+ * @returns The label.
+ */
+export function libraryLabel(cardIds: readonly string[], nameOf: (cardId: string) => string): string {
+  if (cardIds.length === 0 || cardIds.length > MAX_PICTURE_CARDS) {
+    return NO_CARD_PICKED_LABEL;
   }
-  if (stableHash(`share:${card.id}`) % 100 >= PICTURE_SHARE) {
-    return null;
+  return cardIds
+    .map((id) => {
+      const name = nameOf(id).trim();
+      return name === "" ? "a card" : name;
+    })
+    .join(", ");
+}
+
+/**
+ * The picture a card shows. Only an explicit link counts. A matching category or heading in the
+ * storage key does not.
+ *
+ * @param cardId - The card's id.
+ * @param pictures - Stored pictures and their links.
+ * @returns The picture key, or null when none is attached, or when a picture is over the two-card cap.
+ */
+export function pictureForLinkedCard(
+  cardId: string,
+  pictures: readonly { key: string; cardIds: readonly string[] }[],
+): string | null {
+  const match = pictures.find((picture) => picture.cardIds.length <= MAX_PICTURE_CARDS && picture.cardIds.includes(cardId));
+  return match?.key ?? null;
+}
+
+/**
+ * The refusal shown when a picture is already on two cards. The older cards are named and kept.
+ *
+ * @param names - The names of the cards that already have the picture, in link order.
+ * @returns The message.
+ */
+export function cardsAlreadyUsingPicture(names: readonly string[]): string {
+  const quoted = names.map((name) => `"${name}"`);
+  if (quoted.length === 0) {
+    return "That picture is already on two cards. It was not added to another card.";
   }
-  const anywhere = settings.onlyOwn.includes(category)
-    ? []
-    : pictures.filter((picture) => picture.category === ANYWHERE);
-  return pick([...own, ...anywhere], card.id)?.key ?? null;
+  if (quoted.length === 1) {
+    return `That picture is already on ${quoted[0]}. It was not added to another card.`;
+  }
+  const leading = quoted.slice(0, -1).join(", ");
+  return `That picture is already on ${leading} and ${quoted[quoted.length - 1]}. It was not added to another card.`;
+}
+
+/** The result of deciding whether a picture may gain a card. `cardIds` is the list to store. */
+export type AttachPlan =
+  | { ok: true; cardIds: string[] }
+  | { ok: false; message: string; cardIds: string[] };
+
+/**
+ * Decides whether a picture may be put on a card. A third card is refused, and the cards it already
+ * has are left exactly as they are.
+ *
+ * @param cardIds - The cards the picture is on now. Not modified.
+ * @param cardId - The card to add.
+ * @param names - Names for the refusal message.
+ * @returns The plan. On refusal, `cardIds` is a copy of the current list.
+ */
+export function planPictureAttach(
+  cardIds: readonly string[],
+  cardId: string,
+  names: ReadonlyMap<string, string>,
+): AttachPlan {
+  const current = [...cardIds];
+  if (current.includes(cardId)) {
+    return { ok: true, cardIds: current };
+  }
+  if (current.length >= MAX_PICTURE_CARDS) {
+    const named = current.map((id) => {
+      const name = names.get(id)?.trim() ?? "";
+      return name === "" ? "a card" : name;
+    });
+    return { ok: false, message: cardsAlreadyUsingPicture(named), cardIds: current };
+  }
+  return { ok: true, cardIds: [...current, cardId] };
+}
+
+/**
+ * The card list after taking one card off a picture. The file is not involved: this only drops the link.
+ *
+ * @param cardIds - The cards the picture is on now. Not modified.
+ * @param cardId - The card to remove.
+ * @returns The remaining cards.
+ */
+export function planPictureUnlink(cardIds: readonly string[], cardId: string): string[] {
+  return cardIds.filter((id) => id !== cardId);
 }
 
 /**

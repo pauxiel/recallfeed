@@ -1,6 +1,7 @@
 import type { CardType, FeedItem, Note, Source } from "@recallfeed/core";
-import { pictureForCard } from "./pictures";
-import type { Picture, PictureSettings } from "./pictures";
+import { pictureForLinkedCard } from "./pictures";
+import type { SearchableNote } from "./search";
+import { searchOpenTab } from "./search";
 
 /** How many cards appear at once: the first screen, and each batch loaded while scrolling. */
 export const BATCH_SIZE = 16;
@@ -125,18 +126,19 @@ async function collectVisibleCards(sources: FeedSources): Promise<FeedItem[]> {
 
 /**
  * Builds one batch of the feed: every visible card (up to {@link MAX_FEED_PAGES} pages), filtered to
- * one category when asked, shuffled in the visit's order, then the {@link BATCH_SIZE} cards from
- * `offset`. Each card gets its category name and note heading. Each source is looked up once, and
- * notes only for the sources in this batch.
+ * one category when asked, then to a keyword in the note text or heading when one is given, shuffled
+ * in the visit's order, then the {@link BATCH_SIZE} cards from `offset`. Each card gets its category
+ * name and note heading. Each source is looked up once. Notes are loaded for the whole tab only when
+ * searching, and otherwise only for the sources in this batch.
  *
  * @param sources - The feed engine and the database queries.
- * @param request - The category (a stored source name, or null for all), the visit's seed and how many
- * cards have already been shown.
+ * @param request - The category (a stored source name, or null for all), the visit's seed, how many
+ * cards have already been shown, and an optional keyword that stays on this tab.
  * @returns The cards, the total for this filter, and the categories.
  */
 export async function buildFeedBatch(
   sources: FeedSources,
-  request: { category: string | null; seed: number; offset: number },
+  request: { category: string | null; seed: number; offset: number; query?: string },
 ): Promise<FeedBatch> {
   const visible = await collectVisibleCards(sources);
   const sourceIds = [...new Set(visible.map((card) => card.sourceId))];
@@ -158,17 +160,33 @@ export async function buildFeedBatch(
 
   const filtered =
     request.category === null ? visible : visible.filter((card) => names.get(card.sourceId) === request.category);
-  const ordered = shuffled(filtered, seededRandom(request.seed));
+  const query = request.query?.trim() ?? "";
+  const titles = new Map<string, string | null>();
+  let matched = filtered;
+  if (query !== "") {
+    await Promise.all(
+      [...new Set(filtered.map((card) => card.sourceId))].map(async (id) => {
+        for (const note of await sources.getNotes(id)) {
+          titles.set(note.id, note.title);
+        }
+      }),
+    );
+    const searchable = filtered.map((card) => toSearchable(card, names, titles));
+    const ids = new Set(searchOpenTab(searchable, request.category, query).map((note) => note.id));
+    matched = filtered.filter((card) => ids.has(card.id));
+  }
+  const ordered = shuffled(matched, seededRandom(request.seed));
   const batch = ordered.slice(request.offset, request.offset + BATCH_SIZE);
 
-  const titles = new Map<string, string | null>();
-  await Promise.all(
-    [...new Set(batch.map((card) => card.sourceId))].map(async (id) => {
-      for (const note of await sources.getNotes(id)) {
-        titles.set(note.id, note.title);
-      }
-    }),
-  );
+  if (query === "") {
+    await Promise.all(
+      [...new Set(batch.map((card) => card.sourceId))].map(async (id) => {
+        for (const note of await sources.getNotes(id)) {
+          titles.set(note.id, note.title);
+        }
+      }),
+    );
+  }
 
   return {
     cards: batch.map((card) => ({
@@ -180,26 +198,59 @@ export async function buildFeedBatch(
       noteTitle: titles.get(card.noteId) ?? null,
       pictureUrl: null,
     })),
-    total: filtered.length,
+    total: matched.length,
     categories,
   };
 }
 
+function toSearchable(card: FeedItem, names: ReadonlyMap<string, string>, titles: ReadonlyMap<string, string | null>): SearchableNote {
+  const category = names.get(card.sourceId) ?? "";
+  return {
+    id: card.id,
+    content: card.content,
+    noteTitle: titles.get(card.noteId) ?? null,
+    category,
+    categoryLabel: displaySourceName(category),
+  };
+}
+
 /**
- * Gives each card its picture, if it has one (see {@link pictureForCard}).
+ * Every visible card with its heading and category, for the picture picker's search and for naming
+ * the cards a picture is already on. This reads every tab, not the one open on the page.
+ *
+ * @param sources - The feed engine and the database queries.
+ * @returns The notes, in feed order.
+ */
+export async function listSearchableCards(sources: FeedSources): Promise<SearchableNote[]> {
+  const visible = await collectVisibleCards(sources);
+  const sourceIds = [...new Set(visible.map((card) => card.sourceId))];
+  const names = new Map<string, string>();
+  const titles = new Map<string, string | null>();
+  await Promise.all(
+    sourceIds.map(async (id) => {
+      names.set(id, (await sources.getSource(id))?.name ?? "");
+      for (const note of await sources.getNotes(id)) {
+        titles.set(note.id, note.title);
+      }
+    }),
+  );
+  return visible.map((card) => toSearchable(card, names, titles));
+}
+
+/**
+ * Gives each card its picture when one was explicitly linked to it. A picture with no link stays off
+ * every card, whatever its storage path says.
  *
  * @param cards - The batch's cards.
- * @param pictures - Every stored picture.
- * @param settings - Per-category picture settings.
+ * @param pictures - Stored pictures and the cards they are on.
  * @returns The cards with `pictureUrl` set.
  */
 export function attachPictures(
   cards: readonly CardView[],
-  pictures: readonly Picture[],
-  settings: PictureSettings,
+  pictures: readonly { key: string; cardIds: readonly string[] }[],
 ): CardView[] {
   return cards.map((card) => {
-    const key = pictureForCard({ id: card.id, category: card.sourceName, heading: card.noteTitle }, pictures, settings);
+    const key = pictureForLinkedCard(card.id, pictures);
     return { ...card, pictureUrl: key === null ? null : `/media/${key}` };
   });
 }

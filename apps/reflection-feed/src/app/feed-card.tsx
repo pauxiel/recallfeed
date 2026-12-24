@@ -1,12 +1,14 @@
 import type { ReactNode } from "react";
 import type { CardView } from "../feed-mix";
+import { cardName } from "../search";
+import { CardPicture } from "./card-picture";
 import { CategoryIcon, badgeColour } from "./category-icon";
 import { ReviewControl } from "./review-control";
 
 /**
  * One card, laid out like a post: a round category icon and the category name, the heading the note
- * sat under in small grey text, a picture when the card has one, the note itself, and the review count
- * with *Mark reviewed*.
+ * sat under in small grey text, a picture when one was chosen, the note itself, and the review count
+ * with *Mark reviewed*. The picture can be added, replaced, or removed.
  * Highlight cards show as a quote. Used for the first screen and for batches loaded while scrolling.
  */
 export function FeedCard({ card }: { card: CardView }): ReactNode {
@@ -29,16 +31,7 @@ export function FeedCard({ card }: { card: CardView }): ReactNode {
         </span>
       </header>
 
-      {card.pictureUrl ? (
-        // A plain img keeps the picture private (served by this Worker behind Access) and lazy-loaded.
-        <img
-          src={card.pictureUrl}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          className="mt-3 aspect-[16/9] w-full rounded-lg bg-gray-100 object-cover"
-        />
-      ) : null}
+      <CardPicture cardId={card.id} cardName={cardName({ noteTitle: card.noteTitle, content: card.content }, card.sourceName)} />
 
       {isHighlight ? (
         <blockquote className="mt-3 border-l-4 border-indigo-200 pl-4 text-[15px] leading-relaxed whitespace-pre-wrap text-gray-700 italic">
