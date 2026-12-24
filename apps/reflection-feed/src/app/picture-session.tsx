@@ -17,6 +17,8 @@ type SessionValue = {
   applyAttach: (pictureKey: string, cardId: string, name: string, cardIds: readonly string[], unlinkedKeys: readonly string[]) => void;
   applyUnlink: (pictureKey: string, cardIds: readonly string[]) => void;
   applyDelete: (pictureKey: string) => void;
+  /** New card lists for pictures whose cards were edited or deleted. */
+  applyLinks: (links: readonly SessionPicture[]) => void;
 };
 
 const PictureSessionContext = createContext<SessionValue | null>(null);
@@ -71,6 +73,14 @@ export function PictureSession({
     setLibrary((current) => current.filter((item) => item.key !== pictureKey));
   }, []);
 
+  const applyLinks = useCallback((links: readonly SessionPicture[]) => {
+    if (links.length === 0) {
+      return;
+    }
+    const byKey = new Map(links.map((link) => [link.key, link.cardIds]));
+    setLibrary((current) => current.map((item) => (byKey.has(item.key) ? { ...item, cardIds: [...(byKey.get(item.key) ?? [])] } : item)));
+  }, []);
+
   const value = useMemo<SessionValue>(() => {
     const labelled = library.map((item) => ({
       ...item,
@@ -87,8 +97,9 @@ export function PictureSession({
       applyAttach,
       applyUnlink,
       applyDelete,
+      applyLinks,
     };
-  }, [library, names, applyAdded, applyAttach, applyUnlink, applyDelete]);
+  }, [library, names, applyAdded, applyAttach, applyUnlink, applyDelete, applyLinks]);
 
   return <PictureSessionContext.Provider value={value}>{children}</PictureSessionContext.Provider>;
 }

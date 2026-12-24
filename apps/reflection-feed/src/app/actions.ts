@@ -1,17 +1,30 @@
 "use server";
 
-import { getNotesBySourceId, getSourceById } from "@recallfeed/database";
+import {
+  deleteNote,
+  deleteSource,
+  getNoteById,
+  getNotesBySourceId,
+  getSourceById,
+  isUuid,
+  listFeedItemsByNote,
+  listSources,
+} from "@recallfeed/database";
 import { DEFAULT_SNOOZE_HOURS, MAX_SOURCE_NAME_LENGTH, parseImportCardTypes } from "@recallfeed/feed-engine";
 import { revalidatePath } from "next/cache";
 import { requestFeed } from "../feed";
 import type { RequestFeed } from "../feed";
-import { MAX_FEED_PAGES, attachPictures, buildFeedBatch, displaySourceName, listSearchableCards } from "../feed-mix";
+import { MAX_FEED_PAGES, attachPictures, buildFeedBatch, countVisibleCards, displaySourceName, listSearchableCards } from "../feed-mix";
+import { addedEntries, appendHistory, loadHistory } from "../note-history";
+import type { HistoryEntry } from "../note-history";
 import type { CardView, FeedSources } from "../feed-mix";
 import { importNoteFiles, importPastedNotes, resolveCategory } from "../import-notes";
 import type { UploadNotesState } from "../import-notes";
 import { isCardId, parsePictureKey } from "../pictures";
-import { attachStoredPicture, loadPictures, removeStoredPicture, unlinkStoredPicture } from "../picture-store";
-import type { PictureChange } from "../picture-store";
+import { attachStoredPicture, loadPictures, moveCardLinks, removeStoredPicture, unlinkStoredPicture } from "../picture-store";
+import type { PictureChange, PictureLinks } from "../picture-store";
+import { deleteNoteForCard, noteForCard, replaceNote } from "../note-edits";
+import type { NoteEditor, NoteForEdit } from "../note-edits";
 import { makeAiPictures, savePictures } from "../picture-uploads";
 import type { PictureFormState } from "../picture-uploads";
 import { MAX_SEARCH_LENGTH, cardName, searchCardsForPicture } from "../search";
@@ -127,6 +140,7 @@ export async function uploadNotes(_previous: UploadNotesState, formData: FormDat
   const result = pasting
     ? await importPastedNotes(engine, formData.get("text"), category.category ?? "", cardTypes)
     : await importNoteFiles(engine, formData.getAll("files"), cardTypes, category.category);
+  await recordHistory(env.IMAGES, addedEntries(result.imported, new Date()));
   if (result.feedItemsCreated > 0) {
     revalidatePath("/");
   }
@@ -232,4 +246,232 @@ export async function deleteLibraryPicture(pictureKey: string): Promise<PictureC
     return refused("That picture is not in the library.");
   }
   return removeStoredPicture(env.IMAGES, pictureKey);
+}
+
+/** The database lookups and writes that editing and deleting notes use. */
+function noteEditor(engine: RequestFeed["engine"], db: RequestFeed["db"]): NoteEditor {
+  return {
+    getCard: (id) => engine.getFeedItem(id, { isPublicRequest: false }),
+    getNote: (id) => getNoteById(db, id),
+    getCardsOfNote: (noteId) => listFeedItemsByNote(db, noteId),
+    getSource: (id) => getSourceById(db, id),
+    importMarkdown: (content, metadata) => engine.importMarkdown(content, metadata),
+    deleteNote: (id) => deleteNote(db, id),
+  };
+}
+
+/** What the feed needs after an edit or delete, to update in place without a new shuffle. */
+export type NoteChange = {
+  ok: boolean;
+  message: string;
+  /** The note the card came from. Empty when nothing changed. */
+  noteId: string;
+  /** Cards to take off the page. */
+  removedCardIds: string[];
+  /** Cards to put where the first removed card was (or after the kept note's cards). */
+  newCards: CardView[];
+  /** The kept note's new heading, for its cards still on the page. */
+  keptTitle: string | null;
+  /** Pictures whose card links changed. */
+  links: PictureLinks[];
+};
+
+function failed(message: string): NoteChange {
+  return { ok: false, message, noteId: "", removedCardIds: [], newCards: [], keptTitle: null, links: [] };
+}
+
+/**
+ * The note behind a card, for the edit box.
+ *
+ * @param cardId - The card's id.
+ * @returns The heading and text, or null when the card is gone.
+ */
+export async function loadNoteForEdit(cardId: string): Promise<NoteForEdit | null> {
+  const { engine, db } = await ownerFeed();
+  if (!isCardId(cardId)) {
+    return null;
+  }
+  return noteForCard(noteEditor(engine, db), cardId);
+}
+
+/**
+ * Saves an edited note. The new text is imported into the same category, then the old note is deleted
+ * with its cards and review history (unless only the heading changed). Pictures on the old cards move
+ * to the new cards. The page is not refreshed, so the feed keeps its order.
+ *
+ * @param cardId - The card being edited.
+ * @param title - The edited heading.
+ * @param content - The edited text.
+ * @returns What changed, for the page to apply.
+ */
+export async function saveNoteEdit(cardId: string, title: string, content: string): Promise<NoteChange> {
+  const { env, engine, db } = await ownerFeed();
+  if (!isCardId(cardId) || typeof title !== "string" || typeof content !== "string") {
+    return failed("That note was not found.");
+  }
+  const result = await replaceNote(noteEditor(engine, db), cardId, { title, content }, parseImportCardTypes(env.DEFAULT_CARD_TYPES));
+  if (!result.ok) {
+    return failed(result.message);
+  }
+  let links: PictureLinks[] = [];
+  if (env.IMAGES && result.moves.size > 0) {
+    links = await moveCardLinks(env.IMAGES, (await loadPictures(env.IMAGES)).pictures, result.moves);
+  }
+  const first = result.newCards[0];
+  const source = first ? await getSourceById(db, first.sourceId) : null;
+  const titles = new Map((first ? await getNotesBySourceId(db, first.sourceId) : []).map((note) => [note.id, note.title]));
+  const newCards: CardView[] = result.newCards.map((card) => {
+    const picture = links.find((link) => link.cardIds.includes(card.id));
+    return {
+      id: card.id,
+      noteId: card.noteId,
+      cardType: card.cardType,
+      content: card.content,
+      reviewCount: card.reviewCount,
+      sourceName: displaySourceName(source?.name ?? ""),
+      noteTitle: titles.get(card.noteId) ?? null,
+      pictureUrl: picture ? `/media/${picture.key}` : null,
+    };
+  });
+  return {
+    ok: true,
+    message: result.message,
+    noteId: result.noteId,
+    removedCardIds: result.removedCardIds,
+    newCards,
+    keptTitle: result.kept ? result.keptTitle : null,
+    links,
+  };
+}
+
+/**
+ * Deletes the note behind a card, with all its cards and their review history, after the page asked
+ * for confirmation. Pictures on those cards stay in the library with no card picked.
+ *
+ * @param cardId - The card the owner chose Delete on.
+ * @returns What changed, for the page to apply.
+ */
+export async function deleteCardNote(cardId: string): Promise<NoteChange> {
+  const { env, engine, db } = await ownerFeed();
+  if (!isCardId(cardId)) {
+    return failed("That note was not found.");
+  }
+  const result = await deleteNoteForCard(noteEditor(engine, db), cardId);
+  if (!result.ok) {
+    return failed(result.message);
+  }
+  let links: PictureLinks[] = [];
+  if (env.IMAGES && result.removedCardIds.length > 0) {
+    const moves = new Map<string, string | null>(result.removedCardIds.map((id) => [id, null]));
+    links = await moveCardLinks(env.IMAGES, (await loadPictures(env.IMAGES)).pictures, moves);
+  }
+  return {
+    ok: true,
+    message: result.message,
+    noteId: result.noteId,
+    removedCardIds: result.removedCardIds,
+    newCards: [],
+    keptTitle: null,
+    links,
+  };
+}
+
+/**
+ * Adds lines to the notes history. The history is a convenience: if it cannot be written, the import or
+ * delete that already happened still stands, so the failure is logged and not shown.
+ */
+async function recordHistory(bucket: RequestFeed["env"]["IMAGES"], entries: HistoryEntry[]): Promise<void> {
+  if (!bucket || entries.length === 0) {
+    return;
+  }
+  try {
+    await appendHistory(bucket, entries);
+  } catch (error) {
+    console.error({ error: error instanceof Error ? error.name : "unknown", source: "reflection-feed", operation: "recordHistory" });
+  }
+}
+
+/** One category in the notes history. */
+export type CategorySummary = {
+  id: string;
+  /** The stored name. */
+  name: string;
+  /** The name as shown on tags. */
+  label: string;
+  /** Visible cards (snoozed ones are not counted). */
+  cards: number;
+  /** When the category was first added, as an ISO time. */
+  addedAt: string;
+  /** When notes were last added to it, as an ISO time, or null. */
+  lastAddedAt: string | null;
+};
+
+/** What the notes history shows. */
+export type NotesHistory = {
+  categories: CategorySummary[];
+  /** Uploads, pastes and deleted categories, newest first, with each category's label. */
+  entries: (HistoryEntry & { label: string })[];
+};
+
+/**
+ * The notes history: every category with its card count and dates, and the log of uploads, pastes and
+ * deleted categories. Loaded only when the History tab is opened.
+ *
+ * @returns The categories, oldest first, and the log, newest first.
+ */
+export async function loadNotesHistory(): Promise<NotesHistory> {
+  const { env, engine, db } = await ownerFeed();
+  const [sources, counts, entries] = await Promise.all([
+    listSources(db),
+    countVisibleCards(feedSources(engine, db)),
+    loadHistory(env.IMAGES),
+  ]);
+  return {
+    categories: sources.map((source) => ({
+      id: source.id,
+      name: source.name,
+      label: displaySourceName(source.name),
+      cards: counts.get(source.id) ?? 0,
+      addedAt: source.createdAt.toISOString(),
+      lastAddedAt: source.lastSyncedAt?.toISOString() ?? null,
+    })),
+    entries: entries.map((entry) => ({ ...entry, label: displaySourceName(entry.category) })),
+  };
+}
+
+/**
+ * Deletes a whole category after the page asked for confirmation: the category, every note in it,
+ * their cards and their review history. This cannot be undone. Pictures on those cards stay in the
+ * library with no card picked. The page then refreshes itself so the tags and the feed drop the category.
+ *
+ * @param sourceId - The category's id, from the notes history.
+ * @returns The message to show, and the pictures whose links changed.
+ */
+export async function deleteCategory(sourceId: string): Promise<{ ok: boolean; message: string; links: PictureLinks[] }> {
+  const { env, db } = await ownerFeed();
+  if (typeof sourceId !== "string" || !isUuid(sourceId)) {
+    return { ok: false, message: "That category was not found.", links: [] };
+  }
+  const source = await getSourceById(db, sourceId);
+  if (!source) {
+    return { ok: false, message: "That category was already deleted.", links: [] };
+  }
+  const deleted = await deleteSource(db, sourceId);
+  if (!deleted.deleted) {
+    return { ok: false, message: "That category was already deleted.", links: [] };
+  }
+  let links: PictureLinks[] = [];
+  if (env.IMAGES && deleted.feedItemIds.length > 0) {
+    const moves = new Map<string, string | null>(deleted.feedItemIds.map((id) => [id, null]));
+    links = await moveCardLinks(env.IMAGES, (await loadPictures(env.IMAGES)).pictures, moves);
+  }
+  await recordHistory(env.IMAGES, [
+    { at: new Date().toISOString(), action: "deleted", file: null, category: source.name, cards: deleted.feedItemIds.length },
+  ]);
+  const count = deleted.feedItemIds.length;
+  return {
+    ok: true,
+    message: `Deleted ${displaySourceName(source.name)} and its ${count} ${count === 1 ? "card" : "cards"}.`,
+    links,
+  };
 }

@@ -114,7 +114,7 @@ export type ReviewAction =
   | "published"
   | "unpublished";
 
-/** An immutable log entry of a user interaction. Never updated or deleted. */
+/** An immutable log entry of a user interaction. Never updated; removed only when its card's note or source is deleted. */
 export type ReviewEvent = {
   /** UUID. */
   id: string;

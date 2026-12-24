@@ -60,7 +60,7 @@ describe("importNoteFiles", () => {
     const empty = new File([], "", { type: "application/octet-stream" });
     const result = await importNoteFiles(importer, [empty, "not a file"], CARD_TYPES);
 
-    expect(result).toEqual({ ok: false, message: "Choose at least one .md file to upload.", feedItemsCreated: 0 });
+    expect(result).toEqual({ ok: false, message: "Choose at least one .md file to upload.", feedItemsCreated: 0, imported: [] });
     expect(importer.calls).toHaveLength(0);
   });
 
@@ -91,7 +91,15 @@ describe("importNoteFiles", () => {
       { content: "## A\n\nOne\n", name: "first", cardTypes: CARD_TYPES },
       { content: "## B\n\nTwo\n", name: "second", cardTypes: CARD_TYPES },
     ]);
-    expect(result).toEqual({ ok: true, message: "Added 3 new cards from 2 files.", feedItemsCreated: 3 });
+    expect(result).toEqual({
+      ok: true,
+      message: "Added 3 new cards from 2 files.",
+      feedItemsCreated: 3,
+      imported: [
+        { file: "first.md", category: "first", cards: 2 },
+        { file: "second.txt", category: "second", cards: 1 },
+      ],
+    });
   });
 
   it("arranges rough notes into card-sized sections before importing", async () => {
@@ -109,7 +117,12 @@ describe("importNoteFiles", () => {
     const importer = fakeImporter({ again: 0 });
     const result = await importNoteFiles(importer, [md("again.md", "## Again\nSame")], CARD_TYPES);
 
-    expect(result).toEqual({ ok: true, message: "No new cards: these notes are already in your feed.", feedItemsCreated: 0 });
+    expect(result).toEqual({
+      ok: true,
+      message: "No new cards: these notes are already in your feed.",
+      feedItemsCreated: 0,
+      imported: [{ file: "again.md", category: "again", cards: 0 }],
+    });
   });
 
   it("keeps importing after a file fails validation, and names that file", async () => {
@@ -120,6 +133,8 @@ describe("importNoteFiles", () => {
     expect(importer.calls).toHaveLength(2);
     expect(result.ok).toBe(false);
     expect(result.feedItemsCreated).toBe(1);
+    // Only the file that was imported is recorded for the history.
+    expect(result.imported).toEqual([{ file: "fine.md", category: "fine", cards: 1 }]);
     expect(result.message).toBe(
       "Added 1 new card from 1 file. Not imported: big.md (Content is too large: 200000 bytes (maximum 102400)).",
     );
@@ -130,7 +145,7 @@ describe("importNoteFiles", () => {
     const importer = fakeImporter({ secret: new Error("connection to db.example failed") });
     const result = await importNoteFiles(importer, [md("secret.md", "private words")], CARD_TYPES);
 
-    expect(result).toEqual({ ok: false, message: "Not imported: secret.md (it could not be imported).", feedItemsCreated: 0 });
+    expect(result).toEqual({ ok: false, message: "Not imported: secret.md (it could not be imported).", feedItemsCreated: 0, imported: [] });
     expect(log).toHaveBeenCalledTimes(1);
     const logged = JSON.stringify(log.mock.calls[0]);
     expect(logged).not.toContain("private words");
@@ -177,7 +192,12 @@ describe("importPastedNotes", () => {
     const importer = fakeImporter({ Finance: 2 });
     const result = await importPastedNotes(importer, "Chapter 1- Budget:\n- save first", "Finance", CARD_TYPES);
     expect(importer.calls).toEqual([{ content: "## Chapter 1: Budget\n\n• save first\n", name: "Finance", cardTypes: CARD_TYPES }]);
-    expect(result).toEqual({ ok: true, message: "Added 2 new cards to Finance.", feedItemsCreated: 2 });
+    expect(result).toEqual({
+      ok: true,
+      message: "Added 2 new cards to Finance.",
+      feedItemsCreated: 2,
+      imported: [{ file: null, category: "Finance", cards: 2 }],
+    });
   });
 
   it("asks for text when the box is empty, without importing", async () => {
@@ -186,6 +206,7 @@ describe("importPastedNotes", () => {
       ok: false,
       message: "Paste or type some notes first.",
       feedItemsCreated: 0,
+      imported: [],
     });
     expect(await importPastedNotes(importer, null, "Finance", CARD_TYPES)).toMatchObject({ ok: false });
     expect(importer.calls).toHaveLength(0);
@@ -203,7 +224,7 @@ describe("importPastedNotes", () => {
     );
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const result = await importPastedNotes(fakeImporter({ Finance: new Error("db.example down") }), "private words", "Finance", CARD_TYPES);
-    expect(result).toEqual({ ok: false, message: "Not imported: the notes could not be saved.", feedItemsCreated: 0 });
+    expect(result).toEqual({ ok: false, message: "Not imported: the notes could not be saved.", feedItemsCreated: 0, imported: [] });
     expect(JSON.stringify(log.mock.calls)).not.toContain("private words");
     expect(JSON.stringify(log.mock.calls)).not.toContain("db.example");
   });

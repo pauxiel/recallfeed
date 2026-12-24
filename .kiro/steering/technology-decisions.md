@@ -169,6 +169,9 @@ so DevRecall and the starter are unaffected.
   picture, and one picture may be on at most two cards; a third is refused. Removing a picture from a card keeps the
   file. Deleting it from the library, after a confirm, deletes the R2 object. Changing links rewrites the object
   (R2 has no metadata-only update), which is cheap at about 1600 pixels per picture.
+- **Notes history.** The same bucket holds `history/notes.json`, a log of uploads, pastes and deleted categories
+  (names, counts and times only, never note text, capped at 200 entries). `/media/` serves picture keys only, so the
+  log is never served directly.
 - **Old picture settings.** `settings/pictures.json` (`onlyOwn`) is still read but no longer places pictures.
 - **Free tier.** 10 GB-month of Standard storage, 1 million Class A and 10 million Class B operations a month. Pictures
   are shrunk to about 1600 pixels before upload.

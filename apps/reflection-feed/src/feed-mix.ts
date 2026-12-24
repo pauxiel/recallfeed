@@ -15,6 +15,8 @@ export const MAX_FEED_PAGES = 10;
 /** What the page needs to show one card. Plain data, so it can be sent to the browser. */
 export type CardView = {
   id: string;
+  /** The note the card came from. A note can have several cards (an original and a highlight). */
+  noteId: string;
   cardType: CardType;
   content: string;
   reviewCount: number;
@@ -191,6 +193,7 @@ export async function buildFeedBatch(
   return {
     cards: batch.map((card) => ({
       id: card.id,
+      noteId: card.noteId,
       cardType: card.cardType,
       content: card.content,
       reviewCount: card.reviewCount,
@@ -212,6 +215,20 @@ function toSearchable(card: FeedItem, names: ReadonlyMap<string, string>, titles
     category,
     categoryLabel: displaySourceName(category),
   };
+}
+
+/**
+ * How many visible cards each category has, for the notes history.
+ *
+ * @param sources - The feed engine and the database queries.
+ * @returns Card counts by source id. A category with no visible cards is missing.
+ */
+export async function countVisibleCards(sources: FeedSources): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  for (const card of await collectVisibleCards(sources)) {
+    counts.set(card.sourceId, (counts.get(card.sourceId) ?? 0) + 1);
+  }
+  return counts;
 }
 
 /**

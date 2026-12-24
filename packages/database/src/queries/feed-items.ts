@@ -215,3 +215,18 @@ export async function getFeedItemById(
   const row = rows[0];
   return row === undefined ? null : toFeedItem(row);
 }
+
+/**
+ * Lists every card of one note, oldest first. Includes unpublished and snoozed cards.
+ *
+ * @param db - A request-scoped client from `createDb`.
+ * @param noteId - The note UUID. A malformed ID returns an empty list.
+ * @returns The note's cards.
+ */
+export async function listFeedItemsByNote(db: DbClient, noteId: string): Promise<FeedItem[]> {
+  if (!isUuid(noteId)) {
+    return [];
+  }
+  const rows = await db.query("SELECT * FROM feed_items WHERE note_id = $1 ORDER BY created_at ASC, id ASC", [noteId]);
+  return rows.map(toFeedItem);
+}

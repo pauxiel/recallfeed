@@ -130,7 +130,7 @@ describe("buildFeedBatch", () => {
     const first = batch.cards[0];
     expect(first?.noteTitle).toBe(`Title of ${first?.id}`);
     expect(["Easypeasy notes", "Bible study", "Finance"]).toContain(first?.sourceName);
-    expect(Object.keys(first ?? {}).sort()).toEqual(["cardType", "content", "id", "noteTitle", "pictureUrl", "reviewCount", "sourceName"]);
+    expect(Object.keys(first ?? {}).sort()).toEqual(["cardType", "content", "id", "noteId", "noteTitle", "pictureUrl", "reviewCount", "sourceName"]);
     expect(first?.pictureUrl).toBeNull();
   });
 
@@ -243,8 +243,8 @@ describe("attachPictures", () => {
     const heading = "Chapter 5: Brainwashing";
     const key = "pictures/easypeasynotes/chapter5brainwashing/0f8fad5b-d9cb-469f-a165-70867728950e.jpg";
     const cards = [
-      { id: "c1", cardType: "original" as const, content: "x", reviewCount: 0, sourceName: "Easypeasy notes", noteTitle: heading, pictureUrl: null },
-      { id: "c2", cardType: "original" as const, content: "y", reviewCount: 0, sourceName: "Finance", noteTitle: null, pictureUrl: null },
+      { id: "c1", noteId: "n1", cardType: "original" as const, content: "x", reviewCount: 0, sourceName: "Easypeasy notes", noteTitle: heading, pictureUrl: null },
+      { id: "c2", noteId: "n2", cardType: "original" as const, content: "y", reviewCount: 0, sourceName: "Finance", noteTitle: null, pictureUrl: null },
     ];
     const before = attachPictures(cards, [{ key, cardIds: [] }]);
     expect(before[0]?.pictureUrl).toBeNull();

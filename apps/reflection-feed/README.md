@@ -13,6 +13,8 @@ counterpart, in [`../dev-recall`](../dev-recall/README.md).
 | Part | What it is |
 |---|---|
 | `src/app/` | The Next.js app: one page with category tags, an *Add notes* box, and the feed in a fresh random order on every visit, 16 cards at a time with more loading while scrolling. Each card shows its category icon, category and heading, and a *Mark reviewed* button that updates the count in place. Styled with Tailwind CSS and the Outfit typeface. Server code reads and imports through the shared feed engine, not over HTTP. |
+| `src/note-history.ts` | The notes history log (uploads, pastes and deleted categories) kept in the picture bucket. |
+| `src/note-edits.ts`, `src/feed-changes.ts` | Editing and deleting a note from its card's ⋯ menu, and updating the feed in place afterwards. |
 | `src/feed-mix.ts`, `src/search.ts` | Builds each batch: up to 10 pages of 50 visible cards, filtered to the open tab and to a keyword in the note text or heading, shuffled with the visit's seed so later batches continue the same order, and labelled with category and note heading. |
 | `src/pictures.ts`, `src/picture-store.ts`, `src/picture-uploads.ts` | Card pictures: key naming, explicit card links stored on the picture object in R2, the photo library, saving uploads, and making AI pictures. |
 | `scripts/import-pictures.ts` | Uploads pictures from your computer in bulk (shrinks them with macOS `sips` first). |
@@ -69,6 +71,32 @@ All searches every note.
 A file's own name is used without its extension. Arranging is stable, so uploading the
 same file again adds no duplicate cards. The upload runs as the signed-in owner, with the same owner check as
 *Mark reviewed*.
+
+## Editing and deleting notes
+
+Each card has a ⋯ menu with **Edit note** and **Delete note**. Both act on the note the card came from, so a
+highlight card edits or deletes its whole note.
+
+- **Edit** opens the heading and the full note text. Saving imports the new text into the same category, then
+  deletes the old note. The edited note therefore starts again at "Reviewed 0 times". Changing only the heading
+  keeps the note and its count. A note longer than about 1,200 characters is split into parts, like an upload. If
+  the import fails, the old note is left as it was. A picture on the old card moves to the new card.
+- **Delete** asks for confirmation, then removes the note, every card made from it, and their review history. This
+  cannot be undone. Its picture stays in the photo library under "No card picked yet".
+
+Note text is never changed in place, which keeps the shared schema's rule that imported content is immutable.
+
+## History
+
+**Add notes or pictures → History** lists every category with its card count, when it was added, and when notes
+were last added to it. **Delete** on a category asks for confirmation, then removes the category with every note,
+card and review in it. Pictures on those cards stay in the photo library. This is also the way to remove the old
+sample categories.
+
+Under the categories is a log of uploads, pastes and deleted categories, newest first (the latest 200). It is kept
+as `history/notes.json` in the picture bucket and holds only file names, category names, card counts and times,
+never note text. It starts with the first upload after this feature was deployed. Photo history is the photo
+library in the Pictures tab.
 
 ## Pictures
 

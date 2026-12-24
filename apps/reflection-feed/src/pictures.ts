@@ -265,3 +265,26 @@ export function parsePictureSettings(text: string | null): PictureSettings {
     return { onlyOwn: [] };
   }
 }
+
+/**
+ * A picture's card list after some cards were replaced or deleted. A card mapped to another card
+ * moves there; a card mapped to null is dropped. Duplicates are removed, so the list never grows past
+ * what it was, and the two-card cap still holds.
+ *
+ * @param cardIds - The cards the picture is on now. Not modified.
+ * @param moves - Old card id to its replacement, or to null when the card is gone with no replacement.
+ * @returns The new list, or null when none of the picture's cards moved.
+ */
+export function planCardMoves(cardIds: readonly string[], moves: ReadonlyMap<string, string | null>): string[] | null {
+  if (!cardIds.some((id) => moves.has(id))) {
+    return null;
+  }
+  const next: string[] = [];
+  for (const id of cardIds) {
+    const target = moves.has(id) ? moves.get(id) : id;
+    if (target && !next.includes(target)) {
+      next.push(target);
+    }
+  }
+  return next;
+}
