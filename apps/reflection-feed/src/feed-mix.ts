@@ -218,6 +218,20 @@ function toSearchable(card: FeedItem, names: ReadonlyMap<string, string>, titles
 }
 
 /**
+ * How many visible cards each category has, for the notes history.
+ *
+ * @param sources - The feed engine and the database queries.
+ * @returns Card counts by source id. A category with no visible cards is missing.
+ */
+export async function countVisibleCards(sources: FeedSources): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  for (const card of await collectVisibleCards(sources)) {
+    counts.set(card.sourceId, (counts.get(card.sourceId) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
  * Every visible card with its heading and category, for the picture picker's search and for naming
  * the cards a picture is already on. This reads every tab, not the one open on the page.
  *

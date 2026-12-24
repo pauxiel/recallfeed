@@ -6,6 +6,7 @@ import type { Category } from "../feed-mix";
 import { CATEGORY_FROM_FILE, CATEGORY_NEW } from "../import-notes";
 import type { UploadNotesState } from "../import-notes";
 import { uploadNotes } from "./actions";
+import { NotesHistoryPanel } from "./notes-history";
 import { PictureForms } from "./picture-forms";
 
 const TAB = "rounded-full px-3 py-1 text-sm";
@@ -17,7 +18,8 @@ const FIELD =
 /**
  * The add box. Paste or type notes, or choose up to five files, then pick a category: an existing
  * one, a new one, or (for files) each file's own name. The notes are arranged into cards on the server.
- * The Pictures tab adds pictures or makes AI ones (see `PictureForms`).
+ * The Pictures tab adds pictures or makes AI ones (see `PictureForms`). The History tab lists categories
+ * and uploads, and deletes a category (see `NotesHistoryPanel`).
  * It stays folded until opened, and the result, or what went wrong, is shown under the button.
  */
 export function UploadNotesForm({
@@ -29,7 +31,7 @@ export function UploadNotesForm({
     UploadNotesState,
     FormData
   >(uploadNotes, null);
-  const [mode, setMode] = useState<"paste" | "files" | "pictures">("paste");
+  const [mode, setMode] = useState<"paste" | "files" | "pictures" | "history">("paste");
   // null means "the default for this mode": each file's own name for files, the first category (or a
   // new one) for pasted notes, which have no file name.
   const [choice, setChoice] = useState<string | null>(null);
@@ -49,14 +51,14 @@ export function UploadNotesForm({
       <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 font-medium select-none">
         Add notes or pictures
         <span className="text-sm font-normal text-gray-400 group-open:hidden">
-          Paste, upload or pictures
+          Paste, upload, pictures or history
         </span>
       </summary>
       <div className="space-y-3 border-t border-gray-200 px-4 py-4">
         <form action={formAction} className="space-y-3">
           <input type="hidden" name="mode" value={mode} />
           <div
-            className="flex gap-2"
+            className="flex flex-wrap gap-2"
             role="tablist"
             aria-label="How to add notes"
           >
@@ -87,9 +89,18 @@ export function UploadNotesForm({
             >
               Pictures
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "history"}
+              className={mode === "history" ? TAB_ON : TAB_OFF}
+              onClick={() => setMode("history")}
+            >
+              History
+            </button>
           </div>
 
-          {mode === "pictures" ? null : mode === "paste" ? (
+          {mode === "pictures" || mode === "history" ? null : mode === "paste" ? (
             <label className="block text-sm text-gray-600">
               Your notes
               <textarea
@@ -114,7 +125,7 @@ export function UploadNotesForm({
             </label>
           )}
 
-          {mode === "pictures" ? null : (
+          {mode === "pictures" || mode === "history" ? null : (
             <>
               <label className="block text-sm text-gray-600">
                 Category
@@ -175,6 +186,7 @@ export function UploadNotesForm({
           )}
         </form>
         {mode === "pictures" ? <PictureForms categories={categories} /> : null}
+        {mode === "history" ? <NotesHistoryPanel /> : null}
       </div>
     </details>
   );

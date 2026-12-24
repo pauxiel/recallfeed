@@ -1,11 +1,22 @@
 "use server";
 
-import { deleteNote, getNoteById, getNotesBySourceId, getSourceById, listFeedItemsByNote } from "@recallfeed/database";
+import {
+  deleteNote,
+  deleteSource,
+  getNoteById,
+  getNotesBySourceId,
+  getSourceById,
+  isUuid,
+  listFeedItemsByNote,
+  listSources,
+} from "@recallfeed/database";
 import { DEFAULT_SNOOZE_HOURS, MAX_SOURCE_NAME_LENGTH, parseImportCardTypes } from "@recallfeed/feed-engine";
 import { revalidatePath } from "next/cache";
 import { requestFeed } from "../feed";
 import type { RequestFeed } from "../feed";
-import { MAX_FEED_PAGES, attachPictures, buildFeedBatch, displaySourceName, listSearchableCards } from "../feed-mix";
+import { MAX_FEED_PAGES, attachPictures, buildFeedBatch, countVisibleCards, displaySourceName, listSearchableCards } from "../feed-mix";
+import { addedEntries, appendHistory, loadHistory } from "../note-history";
+import type { HistoryEntry } from "../note-history";
 import type { CardView, FeedSources } from "../feed-mix";
 import { importNoteFiles, importPastedNotes, resolveCategory } from "../import-notes";
 import type { UploadNotesState } from "../import-notes";
@@ -129,6 +140,7 @@ export async function uploadNotes(_previous: UploadNotesState, formData: FormDat
   const result = pasting
     ? await importPastedNotes(engine, formData.get("text"), category.category ?? "", cardTypes)
     : await importNoteFiles(engine, formData.getAll("files"), cardTypes, category.category);
+  await recordHistory(env.IMAGES, addedEntries(result.imported, new Date()));
   if (result.feedItemsCreated > 0) {
     revalidatePath("/");
   }
@@ -360,6 +372,106 @@ export async function deleteCardNote(cardId: string): Promise<NoteChange> {
     removedCardIds: result.removedCardIds,
     newCards: [],
     keptTitle: null,
+    links,
+  };
+}
+
+/**
+ * Adds lines to the notes history. The history is a convenience: if it cannot be written, the import or
+ * delete that already happened still stands, so the failure is logged and not shown.
+ */
+async function recordHistory(bucket: RequestFeed["env"]["IMAGES"], entries: HistoryEntry[]): Promise<void> {
+  if (!bucket || entries.length === 0) {
+    return;
+  }
+  try {
+    await appendHistory(bucket, entries);
+  } catch (error) {
+    console.error({ error: error instanceof Error ? error.name : "unknown", source: "reflection-feed", operation: "recordHistory" });
+  }
+}
+
+/** One category in the notes history. */
+export type CategorySummary = {
+  id: string;
+  /** The stored name. */
+  name: string;
+  /** The name as shown on tags. */
+  label: string;
+  /** Visible cards (snoozed ones are not counted). */
+  cards: number;
+  /** When the category was first added, as an ISO time. */
+  addedAt: string;
+  /** When notes were last added to it, as an ISO time, or null. */
+  lastAddedAt: string | null;
+};
+
+/** What the notes history shows. */
+export type NotesHistory = {
+  categories: CategorySummary[];
+  /** Uploads, pastes and deleted categories, newest first, with each category's label. */
+  entries: (HistoryEntry & { label: string })[];
+};
+
+/**
+ * The notes history: every category with its card count and dates, and the log of uploads, pastes and
+ * deleted categories. Loaded only when the History tab is opened.
+ *
+ * @returns The categories, oldest first, and the log, newest first.
+ */
+export async function loadNotesHistory(): Promise<NotesHistory> {
+  const { env, engine, db } = await ownerFeed();
+  const [sources, counts, entries] = await Promise.all([
+    listSources(db),
+    countVisibleCards(feedSources(engine, db)),
+    loadHistory(env.IMAGES),
+  ]);
+  return {
+    categories: sources.map((source) => ({
+      id: source.id,
+      name: source.name,
+      label: displaySourceName(source.name),
+      cards: counts.get(source.id) ?? 0,
+      addedAt: source.createdAt.toISOString(),
+      lastAddedAt: source.lastSyncedAt?.toISOString() ?? null,
+    })),
+    entries: entries.map((entry) => ({ ...entry, label: displaySourceName(entry.category) })),
+  };
+}
+
+/**
+ * Deletes a whole category after the page asked for confirmation: the category, every note in it,
+ * their cards and their review history. This cannot be undone. Pictures on those cards stay in the
+ * library with no card picked. The page then refreshes itself so the tags and the feed drop the category.
+ *
+ * @param sourceId - The category's id, from the notes history.
+ * @returns The message to show, and the pictures whose links changed.
+ */
+export async function deleteCategory(sourceId: string): Promise<{ ok: boolean; message: string; links: PictureLinks[] }> {
+  const { env, db } = await ownerFeed();
+  if (typeof sourceId !== "string" || !isUuid(sourceId)) {
+    return { ok: false, message: "That category was not found.", links: [] };
+  }
+  const source = await getSourceById(db, sourceId);
+  if (!source) {
+    return { ok: false, message: "That category was already deleted.", links: [] };
+  }
+  const deleted = await deleteSource(db, sourceId);
+  if (!deleted.deleted) {
+    return { ok: false, message: "That category was already deleted.", links: [] };
+  }
+  let links: PictureLinks[] = [];
+  if (env.IMAGES && deleted.feedItemIds.length > 0) {
+    const moves = new Map<string, string | null>(deleted.feedItemIds.map((id) => [id, null]));
+    links = await moveCardLinks(env.IMAGES, (await loadPictures(env.IMAGES)).pictures, moves);
+  }
+  await recordHistory(env.IMAGES, [
+    { at: new Date().toISOString(), action: "deleted", file: null, category: source.name, cards: deleted.feedItemIds.length },
+  ]);
+  const count = deleted.feedItemIds.length;
+  return {
+    ok: true,
+    message: `Deleted ${displaySourceName(source.name)} and its ${count} ${count === 1 ? "card" : "cards"}.`,
     links,
   };
 }

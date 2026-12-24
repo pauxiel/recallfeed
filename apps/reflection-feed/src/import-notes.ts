@@ -8,6 +8,16 @@ import { arrangeNotes } from "./arrange-notes";
  */
 export const MAX_UPLOAD_FILES = 5;
 
+/** One file or paste that was imported, for the notes history. Only names and counts, never the text. */
+export type ImportRecord = {
+  /** The uploaded file's name, or null for pasted notes. */
+  file: string | null;
+  /** The stored category name the notes went into. */
+  category: string;
+  /** How many new cards it added. */
+  cards: number;
+};
+
 /** What the upload form shows after a submission. `null` before the first one. */
 export type UploadNotesState = { ok: boolean; message: string } | null;
 
@@ -47,37 +57,38 @@ function plural(count: number, word: string): string {
  * @param entries - The form's `files` entries. Text entries and empty file inputs are ignored.
  * @param cardTypes - The card types to create, from `DEFAULT_CARD_TYPES`.
  * @param category - The category to put every file in, or null to use each file's name.
- * @returns The message for the form.
+ * @returns The message for the form, and a record of each file that was imported.
  */
 export async function importNoteFiles(
   importer: NoteImporter,
   entries: readonly FormDataEntryValue[],
   cardTypes: readonly CardType[],
   category: string | null = null,
-): Promise<{ ok: boolean; message: string; feedItemsCreated: number }> {
+): Promise<{ ok: boolean; message: string; feedItemsCreated: number; imported: ImportRecord[] }> {
   const files = entries.filter((entry): entry is File => typeof entry !== "string" && entry.size > 0);
   if (files.length === 0) {
-    return { ok: false, message: "Choose at least one .md file to upload.", feedItemsCreated: 0 };
+    return { ok: false, message: "Choose at least one .md file to upload.", feedItemsCreated: 0, imported: [] };
   }
   if (files.length > MAX_UPLOAD_FILES) {
     return {
       ok: false,
       message: `Choose at most ${MAX_UPLOAD_FILES} files at a time.`,
       feedItemsCreated: 0,
+      imported: [],
     };
   }
 
   let created = 0;
   let imported = 0;
+  const records: ImportRecord[] = [];
   const failures: string[] = [];
   for (const file of files) {
     try {
-      const result = await importer.importMarkdown(arrangeNotes(await file.text()), {
-        name: category ?? sourceNameFromFile(file.name),
-        cardTypes,
-      });
+      const name = category ?? sourceNameFromFile(file.name);
+      const result = await importer.importMarkdown(arrangeNotes(await file.text()), { name, cardTypes });
       created += result.feedItemsCreated;
       imported += 1;
+      records.push({ file: file.name, category: name, cards: result.feedItemsCreated });
     } catch (error) {
       if (error instanceof RecallFeedError) {
         failures.push(`${file.name} (${error.message})`);
@@ -103,7 +114,7 @@ export async function importNoteFiles(
   if (failures.length > 0) {
     parts.push(`Not imported: ${failures.join(", ")}.`);
   }
-  return { ok: failures.length === 0, message: parts.join(" "), feedItemsCreated: created };
+  return { ok: failures.length === 0, message: parts.join(" "), feedItemsCreated: created, imported: records };
 }
 
 /** The upload form's category choice for files: each file's own name. */
@@ -148,17 +159,17 @@ export function resolveCategory(
  * @param text - The pasted notes.
  * @param category - The category to put them in.
  * @param cardTypes - The card types to create, from `DEFAULT_CARD_TYPES`.
- * @returns The message for the form.
+ * @returns The message for the form, and a record of the paste when it was imported.
  */
 export async function importPastedNotes(
   importer: NoteImporter,
   text: FormDataEntryValue | null,
   category: string,
   cardTypes: readonly CardType[],
-): Promise<{ ok: boolean; message: string; feedItemsCreated: number }> {
+): Promise<{ ok: boolean; message: string; feedItemsCreated: number; imported: ImportRecord[] }> {
   const notes = typeof text === "string" ? text : "";
   if (notes.trim() === "") {
-    return { ok: false, message: "Paste or type some notes first.", feedItemsCreated: 0 };
+    return { ok: false, message: "Paste or type some notes first.", feedItemsCreated: 0, imported: [] };
   }
   try {
     const result = await importer.importMarkdown(arrangeNotes(notes), { name: category, cardTypes });
@@ -169,16 +180,17 @@ export async function importPastedNotes(
           ? `Added ${plural(result.feedItemsCreated, "new card")} to ${category}.`
           : "No new cards: these notes are already in your feed.",
       feedItemsCreated: result.feedItemsCreated,
+      imported: [{ file: null, category, cards: result.feedItemsCreated }],
     };
   } catch (error) {
     if (error instanceof RecallFeedError) {
-      return { ok: false, message: `Not imported: ${error.message}.`, feedItemsCreated: 0 };
+      return { ok: false, message: `Not imported: ${error.message}.`, feedItemsCreated: 0, imported: [] };
     }
     console.error({
       error: error instanceof Error ? error.name : "unknown",
       source: "reflection-feed",
       operation: "pasteNotes",
     });
-    return { ok: false, message: "Not imported: the notes could not be saved.", feedItemsCreated: 0 };
+    return { ok: false, message: "Not imported: the notes could not be saved.", feedItemsCreated: 0, imported: [] };
   }
 }
