@@ -1,12 +1,12 @@
 "use client";
 
-import { startTransition, useActionState, useState } from "react";
+import { startTransition, useActionState, useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import type { Category } from "../feed-mix";
-import { CATEGORY_NEW } from "../import-notes";
-import type { UploadNotesState } from "../import-notes";
-import { CATEGORY_ANYWHERE } from "../picture-form";
+import type { PictureFormState } from "../picture-uploads";
 import { addPictures, generatePictures } from "./actions";
+import { PictureLibrary } from "./picture-library";
+import { usePictureSession } from "./picture-session";
 
 const FIELD = "block w-full rounded-md border border-gray-200 bg-white px-3 py-2 text-sm";
 const BUTTON =
@@ -34,7 +34,7 @@ async function shrink(file: File): Promise<File> {
   }
 }
 
-function Status({ state }: { state: UploadNotesState }): ReactNode {
+function Status({ state }: { state: PictureFormState }): ReactNode {
   return state ? (
     <p role="status" className={`text-sm ${state.ok ? "text-emerald-700" : "text-rose-700"}`}>
       {state.message}
@@ -43,14 +43,31 @@ function Status({ state }: { state: UploadNotesState }): ReactNode {
 }
 
 /**
- * The Pictures tab: add your own pictures to a category, one heading, or any card; or have Workers AI
- * make a few calm pictures for a category.
+ * The Pictures tab: add pictures or make AI ones. Both land in the library with no card picked.
+ * A keyword box then searches for the card a picture should appear on.
  */
 export function PictureForms({ categories }: { categories: Category[] }): ReactNode {
-  const [addState, addAction, adding] = useActionState<UploadNotesState, FormData>(addPictures, null);
-  const [aiState, aiAction, making] = useActionState<UploadNotesState, FormData>(generatePictures, null);
-  const [choice, setChoice] = useState<string>(categories[0]?.name ?? CATEGORY_ANYWHERE);
+  const { applyAdded } = usePictureSession();
+  const [addState, addAction, adding] = useActionState<PictureFormState, FormData>(addPictures, null);
+  const [aiState, aiAction, making] = useActionState<PictureFormState, FormData>(generatePictures, null);
   const [shrinking, setShrinking] = useState(false);
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    const key = addState?.keys[0];
+    if (key) {
+      applyAdded(addState.keys);
+      setFocusKey(key);
+    }
+  }, [addState, applyAdded]);
+
+  useEffect(() => {
+    const key = aiState?.keys[0];
+    if (key) {
+      applyAdded(aiState.keys);
+      setFocusKey(key);
+    }
+  }, [aiState, applyAdded]);
 
   const onAdd = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -79,39 +96,8 @@ export function PictureForms({ categories }: { categories: Category[] }): ReactN
             className="mt-1 block w-full text-sm file:mr-3 file:rounded-full file:border file:border-gray-200 file:bg-white file:px-3 file:py-1 file:text-sm hover:file:bg-gray-100"
           />
         </label>
-        <label className="block text-sm text-gray-600">
-          Show them on
-          <select name="category" value={choice} onChange={(event) => setChoice(event.target.value)} className={`${FIELD} mt-1`}>
-            {categories.map((category) => (
-              <option key={category.name} value={category.name}>
-                {category.label}
-              </option>
-            ))}
-            <option value={CATEGORY_ANYWHERE}>Any card</option>
-            <option value={CATEGORY_NEW}>New category…</option>
-          </select>
-        </label>
-        {choice === CATEGORY_NEW ? (
-          <label className="block text-sm text-gray-600">
-            New category name
-            <input type="text" name="newCategory" required maxLength={200} className={`${FIELD} mt-1`} />
-          </label>
-        ) : null}
-        {choice !== CATEGORY_ANYWHERE ? (
-          <label className="block text-sm text-gray-600">
-            Heading (optional)
-            <input
-              type="text"
-              name="heading"
-              maxLength={200}
-              placeholder="For example: Chapter 5: Brainwashing"
-              className={`${FIELD} mt-1`}
-            />
-          </label>
-        ) : null}
         <p className="text-xs text-gray-400">
-          With a heading, the picture goes on that heading&rsquo;s cards. Without one, it is shared by the category&rsquo;s
-          cards.
+          Pictures go to the library first. They do not appear on a card until you pick one.
         </p>
         <button type="submit" disabled={adding || shrinking} className={BUTTON}>
           {shrinking ? "Preparing…" : adding ? "Adding…" : "Add pictures"}
@@ -133,7 +119,7 @@ export function PictureForms({ categories }: { categories: Category[] }): ReactN
           </label>
           <p className="text-xs text-gray-400">
             Calm, painted scenes that suit the category, with no people or words. Made by Cloudflare Workers AI; it
-            takes a few seconds.
+            takes a few seconds. They go to the library and do not appear on cards until you pick one.
           </p>
           <button type="submit" disabled={making} className={BUTTON}>
             {making ? "Making pictures…" : "Make AI pictures"}
@@ -141,6 +127,8 @@ export function PictureForms({ categories }: { categories: Category[] }): ReactN
           <Status state={aiState} />
         </form>
       ) : null}
+
+      <PictureLibrary focusKey={focusKey} />
     </div>
   );
 }

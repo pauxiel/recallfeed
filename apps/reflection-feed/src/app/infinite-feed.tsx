@@ -11,6 +11,7 @@ type Props = {
   total: number;
   seed: number;
   category: string | null;
+  query: string;
   shuffleHref: string;
 };
 
@@ -19,7 +20,7 @@ type Props = {
  * bottom comes into view (with a button as a fallback), in the same order, so nothing repeats. When
  * every card has been shown it says so and offers a new shuffle instead of scrolling forever.
  */
-export function InfiniteFeed({ initialCards, total, seed, category, shuffleHref }: Props): ReactNode {
+export function InfiniteFeed({ initialCards, total, seed, category, query, shuffleHref }: Props): ReactNode {
   const [cards, setCards] = useState(initialCards);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -34,7 +35,7 @@ export function InfiniteFeed({ initialCards, total, seed, category, shuffleHref 
     setLoading(true);
     setFailed(false);
     try {
-      const next = await loadMoreCards(category, seed, cards.length);
+      const next = await loadMoreCards(category, seed, cards.length, query);
       if (next.length === 0) {
         setExhausted(true);
       } else {
@@ -45,7 +46,7 @@ export function InfiniteFeed({ initialCards, total, seed, category, shuffleHref 
     } finally {
       setLoading(false);
     }
-  }, [loading, done, category, seed, cards.length]);
+  }, [loading, done, category, seed, query, cards.length]);
 
   useEffect(() => {
     const target = sentinel.current;
@@ -74,7 +75,9 @@ export function InfiniteFeed({ initialCards, total, seed, category, shuffleHref 
           <>
             <p className="font-semibold">You&rsquo;re all caught up</p>
             <p className="mt-1 text-sm text-gray-500">
-              You&rsquo;ve seen all {total} {total === 1 ? "card" : "cards"} in this mix.
+              {query !== ""
+                ? `You’ve seen all ${total} matching ${total === 1 ? "note" : "notes"}.`
+                : `You’ve seen all ${total} ${total === 1 ? "card" : "cards"} in this mix.`}
             </p>
             <a
               href={shuffleHref}

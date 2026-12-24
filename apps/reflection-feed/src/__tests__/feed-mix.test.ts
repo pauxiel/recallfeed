@@ -12,13 +12,13 @@ import {
 } from "../feed-mix";
 import type { FeedSources } from "../feed-mix";
 
-function card(id: string, sourceId: string, noteId = `n-${id}`, reviewCount = 0): FeedItem {
+function card(id: string, sourceId: string, noteId = `n-${id}`, reviewCount = 0, content = `content ${id}`): FeedItem {
   return {
     id,
     noteId,
     sourceId,
     cardType: "original",
-    content: `content ${id}`,
+    content,
     isAiGenerated: false,
     isPublished: false,
     reviewCount,
@@ -203,15 +203,54 @@ describe("buildFeedBatch", () => {
   });
 });
 
+describe("tab-scoped search", () => {
+  const notes = [
+    card("bible-body", "s2", "n-bible-body", 0, "faith in the morning"),
+    card("bible-heading", "s2", "n-bible-heading", 0, "a quiet verse"),
+    card("finance-body", "s3", "n-finance-body", 0, "faith in the budget"),
+    card("other", "s1", "n-other", 0, "unrelated"),
+  ];
+
+  it("searches only the open tab, in the note text and the heading", async () => {
+    const bible = await buildFeedBatch(fakeSources(notes, NAMES), { category: "bible-study", seed: 1, offset: 0, query: "faith" });
+    expect(bible.total).toBe(1);
+    expect(bible.cards.map((item) => item.id)).toEqual(["bible-body"]);
+    expect(bible.cards[0]?.sourceName).toBe("Bible study");
+
+    const heading = await buildFeedBatch(fakeSources(notes, NAMES), {
+      category: "bible-study",
+      seed: 1,
+      offset: 0,
+      query: "Title of bible-heading",
+    });
+    expect(heading.cards.map((item) => item.id)).toEqual(["bible-heading"]);
+    expect(heading.cards[0]?.content).not.toContain("Title of");
+
+    const all = await buildFeedBatch(fakeSources(notes, NAMES), { category: null, seed: 1, offset: 0, query: "faith" });
+    expect(all.total).toBe(2);
+    expect(new Set(all.cards.map((item) => item.id))).toEqual(new Set(["bible-body", "finance-body"]));
+  });
+
+  it("treats a blank keyword as no search, and still lists every category", async () => {
+    const batch = await buildFeedBatch(fakeSources(notes, NAMES), { category: "bible-study", seed: 1, offset: 0, query: "   " });
+    expect(batch.total).toBe(2);
+    expect(batch.categories).toHaveLength(3);
+  });
+});
+
 describe("attachPictures", () => {
-  it("sets each card's picture path from the picture rules", () => {
+  it("shows a picture only after that card is attached", () => {
     const heading = "Chapter 5: Brainwashing";
     const key = "pictures/easypeasynotes/chapter5brainwashing/0f8fad5b-d9cb-469f-a165-70867728950e.jpg";
     const cards = [
       { id: "c1", cardType: "original" as const, content: "x", reviewCount: 0, sourceName: "Easypeasy notes", noteTitle: heading, pictureUrl: null },
       { id: "c2", cardType: "original" as const, content: "y", reviewCount: 0, sourceName: "Finance", noteTitle: null, pictureUrl: null },
     ];
-    const result = attachPictures(cards, [{ key, category: "easypeasynotes", heading: "chapter5brainwashing", isAi: false }], { onlyOwn: [] });
+    const before = attachPictures(cards, [{ key, cardIds: [] }]);
+    expect(before[0]?.pictureUrl).toBeNull();
+    expect(before[1]?.pictureUrl).toBeNull();
+
+    const result = attachPictures(cards, [{ key, cardIds: ["c1"] }]);
     expect(result[0]?.pictureUrl).toBe(`/media/${key}`);
     expect(result[1]?.pictureUrl).toBeNull();
     expect(cards[0]?.pictureUrl).toBeNull();
